@@ -1,3 +1,5 @@
+import { BrandedArt } from "./BrandedArt";
+import { logoUrl } from "../lib/logos";
 import { brandIssues } from "../lib/brandRules";
 import { useState } from "react";
 import {
@@ -5,7 +7,6 @@ import {
   CircleCheckBig,
   MessageSquareText,
   Archive,
-  ArrowUpRight,
   ExternalLink,
   History,
   Play,
@@ -133,9 +134,18 @@ export function InboxPage() {
     </>
   );
 }
-function Preview({ p, c }: { p: Piece; c: Channel }) {
+function Preview({
+  p,
+  c,
+  onReady,
+}: {
+  p: Piece;
+  c: Channel;
+  onReady: (ready: boolean) => void;
+}) {
   const { brand } = useStudio();
   const assets = p.design_assets || [];
+  const mark = logoUrl(brand, p);
   const [selected, choose] = useState(
     Math.max(
       0,
@@ -167,29 +177,29 @@ function Preview({ p, c }: { p: Piece; c: Channel }) {
   return (
     <div className={"preview feed-" + c}>
       <div className="profileBar">
-        <Logo small corca={brand.slug === "grupo-corca"} />
+        {mark ? (
+          // La dirección privada del logo se entrega firmada y no se almacena en caché pública.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={mark}
+            alt={"Logo de " + brand.name}
+            style={{ height: 30, maxWidth: 106, objectFit: "contain" }}
+          />
+        ) : (
+          <Logo small corca={brand.slug === "grupo-corca"} />
+        )}
         <strong>{brand.name}</strong>
         <Social c={c} />
       </div>
       {first && content}
-      {player ? (
-        <video
-          controls
-          preload="metadata"
-          poster={artwork(p.video_thumbnail_url)}
-          src={media}
-        />
-      ) : image ? (
-        <div
-          className="previewImage"
-          style={{
-            backgroundImage: 'url("' + encodeURI(image) + '")',
-            aspectRatio: assets[selected]?.ratio?.replace(":", "/") || "9 / 16",
-          }}
-          role="img"
-          aria-label={assets[selected]?.label || "Portada de video"}
-        />
-      ) : null}
+      <BrandedArt
+        piece={p}
+        brand={brand}
+        channel={c}
+        source={image}
+        onReady={onReady}
+      />
+      {player && <video controls preload="metadata" src={media} />}
       {media && (
         <a
           className="textBtn mediaLink"
@@ -198,7 +208,7 @@ function Preview({ p, c }: { p: Piece; c: Channel }) {
           href={media}
         >
           <Play />
-          Abrir video completo <ExternalLink />
+          Verificar logo en el video original <ExternalLink />
         </a>
       )}
       {p.format === "reel_video" && !media && (
@@ -221,18 +231,6 @@ function Preview({ p, c }: { p: Piece; c: Channel }) {
               {assets.length > 3 ? " · " + (i + 1) : ""}
             </button>
           ))}
-          {image && (
-            <a
-              aria-label="Ver arte"
-              className="ml-auto"
-              href={image}
-              download={image.startsWith("data:") ? "arte.svg" : undefined}
-              target="_blank"
-              rel="noreferrer"
-            >
-              <ArrowUpRight size={18} />
-            </a>
-          )}
         </div>
       )}
     </div>
@@ -252,6 +250,8 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
     metrics,
     connections,
   } = useStudio();
+  const [artReady, setArtReady] = useState(false);
+  const [videoChecked, checkVideo] = useState(false);
   const [channel, tab] = useState<Channel>(p.channels[0]),
     [decision, decide] = useState<Decision | null>(null);
   const [agent, assign] = useState<AgentKey>("copy"),
@@ -294,6 +294,11 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
   const message = (s: string) => problem(s);
   async function review() {
     if (!decision) return;
+    if (
+      decision === "approved" &&
+      (!artReady || warning.length || (p.video_url && !videoChecked))
+    )
+      return message("Verifica el logo en la pieza antes de aprobar.");
     if (n8nTest && decision !== "rejected")
       return message("Solo puedes rechazar y archivar esta prueba.");
     if (decision !== "approved" && !comment.trim())
@@ -305,6 +310,9 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
         piece_id: p.id,
         comment: comment.trim(),
         expected_updated_at: p.updated_at,
+        ...(decision === "approved" && p.video_url
+          ? { video_logo_confirmed: videoChecked }
+          : {}),
         ...(decision === "changes_requested"
           ? { target_agent_key: agent }
           : {}),
@@ -349,6 +357,10 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
       );
   }
   const warning = brandIssues(brand, p);
+  if (!logoUrl(brand, p))
+    warning.push(
+      "La pieza necesita el logo de " + brand.name + ". Revisa Guía de marca.",
+    );
   return (
     <Modal wide title={p.title} close={close}>
       <div className="reviewGrid">
@@ -358,7 +370,10 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
               <button
                 key={c}
                 className={channel === c ? "on" : ""}
-                onClick={() => tab(c)}
+                onClick={() => {
+                  if (c !== channel) setArtReady(false);
+                  tab(c);
+                }}
               >
                 <span aria-hidden="true">
                   <Social c={c} />
@@ -367,7 +382,7 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
               </button>
             ))}
           </div>
-          <Preview key={channel} p={p} c={channel} />
+          <Preview key={channel} p={p} c={channel} onReady={setArtReady} />
         </section>
         <section className="stack">
           <div className="between">
@@ -425,7 +440,7 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
                 {!n8nTest && (
                   <button
                     className="primary approve"
-                    disabled={warning.length > 0}
+                    disabled={warning.length > 0 || !artReady}
                     onClick={() => {
                       problem("");
                       decide("approved");
@@ -665,6 +680,18 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
             ) : (
               <p>La pieza quedará archivada con el motivo que indiques.</p>
             )}
+            {decision === "approved" && p.video_url && (
+              <label style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <input
+                  type="checkbox"
+                  checked={videoChecked}
+                  style={{ width: 18, height: 18 }}
+                  onChange={(event) => checkVideo(event.target.checked)}
+                />
+                Verifiqué que el video original incluye el logo de {brand.name}{" "}
+                durante todas las escenas.
+              </label>
+            )}
             <label>
               {decision === "approved"
                 ? "Nota opcional"
@@ -685,7 +712,11 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
               </button>
               <button
                 disabled={
-                  busy || (decision === "approved" && warning.length > 0)
+                  busy ||
+                  (decision === "approved" &&
+                    (warning.length > 0 ||
+                      !artReady ||
+                      (!!p.video_url && !videoChecked)))
                 }
                 className={decision === "rejected" ? "danger" : "primary"}
                 onClick={review}
