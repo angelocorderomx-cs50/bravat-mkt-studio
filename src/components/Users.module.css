@@ -1,0 +1,206 @@
+.panel {
+  margin-bottom: var(--gap);
+  container-type: inline-size;
+}
+.top,
+.title,
+.identity,
+.bottom,
+.actions,
+.expiry,
+.footer,
+.recipient {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.top,
+.bottom,
+.footer,
+.recipient {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.title {
+  gap: 12px;
+}
+.title small {
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+}
+.panel > p,
+.panel > .bottom,
+.loading,
+.rows {
+  margin-top: 16px;
+}
+.panel,
+.form,
+.preview {
+  overflow-wrap: anywhere;
+}
+.loading {
+  height: 56px;
+}
+.rows {
+  max-height: 330px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+.row {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) 76px minmax(185px, 0.55fr) minmax(
+      157px,
+      auto
+    );
+  gap: 8px 14px;
+  border-top: 1px solid var(--border);
+  padding-block: 14px;
+  font-size: 13px;
+}
+.row:last-child {
+  padding-bottom: 2px;
+}
+.row > span {
+  justify-self: start;
+}
+.identity {
+  min-width: 0;
+}
+.identity > div {
+  min-width: 0;
+}
+.identity small,
+.state small {
+  margin-top: 3px;
+}
+.avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  font-weight: 700;
+  color: var(--blue-dark);
+  background: linear-gradient(135deg, var(--blue-soft), var(--bg-soft));
+  border-radius: 50%;
+  border: 1px solid var(--blue-border);
+}
+.you,
+.role {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--ink-soft);
+}
+.you {
+  margin-left: 8px;
+  font-size: 11px;
+}
+.role {
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: var(--surface-tint);
+}
+.actions {
+  gap: 16px;
+  justify-content: flex-end;
+  padding-right: 4px;
+}
+.actions button {
+  min-height: 36px;
+}
+.actions button:disabled {
+  color: var(--ink-soft);
+  opacity: 0.75;
+}
+.actions .cancel {
+  color: var(--rose);
+}
+.bottom p,
+.form p {
+  font-size: 13px;
+}
+.form label > span {
+  color: var(--ink-soft);
+  font-weight: 450;
+}
+.help {
+  margin-top: -9px;
+}
+.expiry,
+.recipient {
+  color: var(--ink-soft);
+  background: var(--bg-soft);
+  border-radius: 12px;
+  padding: 12px;
+}
+.recipient {
+  color: var(--ink);
+}
+.preview iframe {
+  width: 100%;
+  height: clamp(235px, 56dvh, 685px);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg);
+}
+.footer {
+  padding-top: 4px;
+}
+@container (max-width: 720px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+  .row > .role {
+    justify-self: end;
+  }
+  .state,
+  .row > :global(.mg-tag) {
+    margin-left: 46px;
+  }
+  .actions {
+    gap: 12px;
+  }
+}
+@container (max-width: 465px) {
+  .title :global(.mg-icon) {
+    display: none;
+  }
+  .top > button {
+    padding-inline: 10px;
+  }
+  .state,
+  .actions {
+    grid-column: 1/-1;
+    margin-left: 46px;
+  }
+  .actions {
+    gap: 22px;
+    justify-content: flex-start;
+  }
+  .actions button {
+    min-height: 42px;
+  }
+}
+@container (max-width: 305px) {
+  .top > button {
+    width: 100%;
+  }
+}
+@media (max-width: 520px) {
+  .form input {
+    font-size: 16px;
+  }
+  .footer,
+  .bottom {
+    gap: 8px;
+  }
+  .footer button,
+  .bottom button {
+    min-height: 44px;
+    flex: 1 1 100%;
+  }
+}

@@ -33,7 +33,15 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { flushSync } from "react-dom";
-import { Context, Logo, Modal, Cover, Empty, StatusPill } from "./ui";
+import {
+  Context,
+  Logo,
+  Modal,
+  Cover,
+  Empty,
+  StatusPill,
+  type PieceIntent,
+} from "./ui";
 import {
   GlassToast,
   PieceLayer,
@@ -86,7 +94,7 @@ function DemoPayload(data: StudioData): Payload {
       ...data,
       learnings: data.learnings ?? data.brands.flatMap(demoMemory),
     },
-    user: { role: "supervisor", email: "Director Creativo" },
+    user: { role: "supervisor", email: "Director" },
     connections: {
       gemini: false,
       resend: false,
@@ -128,6 +136,7 @@ export default function Studio() {
     [search, query] = useState(""),
     [mobile, show] = useState(false),
     [slim, collapse] = useState(false);
+  const [pieceIntent, setPieceIntent] = useState<PieceIntent>();
   const [optimistic, preview] = useState<ReviewChoice | null>(null);
   const [buffer, health] = useState<"offline" | "connected" | "unknown">(
     "unknown",
@@ -187,8 +196,9 @@ export default function Studio() {
     } catch {}
     window.scrollTo(0, 0);
   }
-  function open(p: Piece) {
+  function open(p: Piece, intent?: PieceIntent) {
     close();
+    setPieceIntent(intent);
     setSelected(p);
   }
   function switchBrand(id: string) {
@@ -506,8 +516,7 @@ export default function Studio() {
     if (lock.current) return false;
     lock.current = true;
     busySet(true);
-    const reviewing =
-      a.type === "review" && !demo && user.role === "supervisor";
+    const reviewing = a.type === "review" && !demo && !a.already_approved;
     if (reviewing) {
       ++loadNumber.current;
       preview(a);
@@ -611,6 +620,7 @@ export default function Studio() {
     act,
     go,
     open,
+    pieceIntent,
     notify,
     reset,
     switchBrand,
@@ -625,9 +635,7 @@ export default function Studio() {
       .includes(search.trim().toLowerCase()),
   );
   const name =
-    demo || user.role === "supervisor"
-      ? "Director Creativo"
-      : user.email.split("@")[0];
+    demo || user.role === "supervisor" ? "Director" : user.email.split("@")[0];
   return (
     <Context.Provider value={state}>
       <div
@@ -780,8 +788,8 @@ export default function Studio() {
               </small>
               <p>
                 {user.role === "supervisor"
-                  ? "Director Creativo · Revisión y aprobación"
-                  : "Administrador · Marcas y producción"}
+                  ? "Director · Revisión y aprobación"
+                  : "Admin · Usuarios, producción y aprobación"}
               </p>
               <button className="btn" onClick={() => go("ajustes")}>
                 <Settings2 size={17} />
@@ -807,8 +815,8 @@ export default function Studio() {
                 pieza.
               </p>
               <p>
-                <strong>3. Revisa cada canal.</strong> El Director Creativo
-                aprueba o pide cambios.
+                <strong>3. Revisa cada canal.</strong> Admin y Director aprueban
+                o pide cambios.
               </p>
               <p>
                 <strong>4. Consulta Aprendizaje</strong> en Agentes para ajustar

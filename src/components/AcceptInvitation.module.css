@@ -1,0 +1,180 @@
+.page {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 100dvh;
+  gap: 18px;
+  padding: max(env(safe-area-inset-top), 28px) 16px
+    max(env(safe-area-inset-bottom), 28px);
+}
+.page .panel {
+  width: min(100%, 448px);
+  overflow-wrap: anywhere;
+  border-radius: 24px;
+  padding: 32px clamp(20px, 5vw, 36px) 25px;
+  box-shadow:
+    0 0 0 1px rgba(23, 50, 75, 0.1),
+    var(--shadow-lg),
+    inset 0 1px 0 #fff;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-bottom: 26px;
+}
+.brand :global(.brandWordmark) {
+  height: 31px;
+}
+.brand span {
+  padding-left: 14px;
+  border-left: 1px solid var(--border-strong);
+  font: 700 17px/1.38 var(--heading);
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+}
+.form,
+.result,
+.pending {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 17px;
+}
+.form .preview {
+  justify-content: center;
+  padding: 10px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+}
+.intro,
+.result {
+  text-align: center;
+}
+.panel h1 {
+  font-size: clamp(23px, 5vw, 27px);
+  font-weight: 800;
+}
+.intro p {
+  margin-top: 7px;
+  text-wrap: balance;
+}
+.account {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 14px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  font-size: 13px;
+}
+.account > div {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink-soft);
+}
+.account strong {
+  display: block;
+  color: var(--ink);
+  font-size: 14px;
+}
+.role {
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--blue-soft);
+  color: var(--blue-dark);
+  border-radius: 99px;
+  padding: 4px 10px;
+}
+.entry {
+  margin-top: 6px;
+}
+.entry input {
+  padding-right: 48px;
+}
+.form .error {
+  color: var(--rose);
+  background: var(--rose-bg);
+  padding: 11px 13px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+.panel :global(.primary) {
+  margin-top: 3px;
+  min-height: 46px;
+  font-size: 15px;
+}
+.result {
+  padding-block: 4px 10px;
+}
+.result > svg {
+  margin: auto;
+  color: var(--blue-dark);
+}
+.result[role="status"] > svg,
+.private svg {
+  color: var(--teal);
+}
+.expiry,
+.private {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+}
+.pending > div {
+  height: 48px;
+}
+.pending > div:first-of-type {
+  width: 65%;
+  margin-inline: auto;
+  height: 32px;
+}
+@media (max-width: 440px), (max-height: 700px) {
+  .page {
+    gap: 12px;
+    padding: max(16px, env(safe-area-inset-top)) 12px
+      max(16px, env(safe-area-inset-bottom));
+  }
+  .page .panel {
+    padding-block: 23px 18px;
+    border-radius: 20px;
+  }
+  .brand {
+    margin-bottom: 18px;
+  }
+  .brand :global(.brandWordmark) {
+    height: 26px;
+  }
+  .brand span {
+    font-size: 15px;
+  }
+  .form {
+    gap: 14px;
+  }
+  .entry input {
+    font-size: 16px;
+  }
+  .entry input::placeholder {
+    font-size: 14px;
+  }
+  .account {
+    padding: 10px;
+    gap: 8px;
+  }
+}
+@media (max-width: 360px) {
+  .page .panel {
+    padding-inline: 15px;
+  }
+  .account {
+    flex-wrap: wrap;
+  }
+  .account > div {
+    flex-basis: 100%;
+  }
+}

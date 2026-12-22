@@ -142,3 +142,64 @@
     transform: translateX(100%);
   }
 }
+.mode {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 4px;
+  border-radius: 14px;
+  gap: 4px;
+  background: var(--surface-tint);
+}
+.mode button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 11px 4px;
+  color: var(--ink-soft);
+  border-radius: 11px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.mode button[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow:
+    0 1px 5px rgba(23, 50, 75, 0.1),
+    0 0 0 1px var(--blue-border);
+}
+.comment summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--blue-dark);
+  font-weight: 600;
+}
+.comment textarea {
+  margin-top: 8px;
+}
+.row[data-manual] {
+  cursor: default;
+}
+.row > span:last-child {
+  min-width: 0;
+}
+.note {
+  color: var(--ink);
+}
+@media (min-width: 481px) {
+  .destination {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    padding-bottom: 0;
+  }
+  .inspect {
+    margin: 0;
+    padding: 10px 0;
+  }
+  .mini {
+    grid-column: 1/-1;
+    margin-bottom: 10px;
+  }
+}

@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import {
   useStudio,
+  isTestPiece,
   Heading,
   Modal,
   Social,
@@ -363,6 +364,7 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
     act,
     demo,
     user,
+    pieceIntent,
     runs,
     metrics,
     connections,
@@ -370,6 +372,8 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
   const [artReady, setArtReady] = useState(false);
   const channelPanel = useId();
   const [programming, setProgramming] = useState(false);
+  const [initialIntent] = useState(pieceIntent);
+  const canReview = user.role === "admin" || user.role === "supervisor";
   const [choices, chooseArt] = useState<Partial<Record<Channel, number>>>({});
   const assetIndex = (c: Channel) => choices[c] ?? defaultAsset(p, c);
   const source = (c: Channel) =>
@@ -381,11 +385,20 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
     brand.active &&
     !demo &&
     !incompleteVideo &&
-    !Object.keys(p.buffer_post_ids ?? {}).length;
+    !Object.keys(p.buffer_post_ids ?? {}).length &&
+    !p.buffer_selected_channels?.length;
   const [videoChecked, checkVideo] = useState(false);
   const [channel, tab] = useState<Channel>(p.channels[0]),
     [decision, decide] = useState<Decision | null>(null);
-  const [agent, assign] = useState<AgentKey>("copy"),
+  const eligibleAgents = db.agents.filter((a) =>
+    demo ? validAgent(a.key, p.format) : !["researcher", "smm"].includes(a.key),
+  );
+  const [agent, assign] = useState<AgentKey>(
+      () =>
+        eligibleAgents.find((a) => a.is_active && a.key === "copy")?.key ??
+        eligibleAgents.find((a) => a.is_active)?.key ??
+        "copy",
+    ),
     [comment, write] = useState(""),
     [date, schedule] = useState(""),
     [error, problem] = useState("");
@@ -412,34 +425,26 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
     p.assigned_agent_key || (p.status === "published" ? "smm" : null);
   const assigned = db.agents.find((a) => a.key === owner);
   const pending = p.status === "pending_approval";
-  const trend = db.trends.find(
-    (t) => t.id === p.trend_id && t.brand_id === p.brand_id,
-  );
-  // Misma identificación que studio_n8n_test en la migración 002.
-  const n8nTest =
-    /\[PRUEBA N8N\]/i.test(
-      JSON.stringify([
-        p.title,
-        p.goal,
-        p.pillar,
-        p.brief,
-        p.script,
-        p.copy_by_channel,
-        p.hooks_ab,
-        p.cta,
-        p.design_assets,
-        trend?.title,
-      ]),
-    ) || /#prueba-n8n$/i.test(trend?.source_url ?? "");
+  const n8nTest = isTestPiece(p, db);
+  const simulatedSchedule =
+    demo &&
+    canReview &&
+    !p.is_sample &&
+    !n8nTest &&
+    brand.slug === "bravat" &&
+    p.status === "approved" &&
+    owner === "smm";
   const [viewedAt] = useState(() => Date.now());
   const scheduleDue =
     p.status === "scheduled" &&
     p.scheduled_for &&
     Date.parse(p.scheduled_for) > viewedAt;
-  const running = jobs.some((j) => j.status === "running");
+  const running = jobs.some(
+    (j) => j.status === "running" && j.output_stage !== "learning",
+  );
   const message = (s: string) => problem(s);
   async function review() {
-    if (!decision) return;
+    if (!decision || !pending || !canReview || p.is_sample || busy) return;
     if (
       decision === "approved" &&
       (!artReady || warning.length || (p.video_url && !videoChecked))
@@ -469,12 +474,12 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
           ? "Pieza archivada."
           : "Cambios solicitados a " + roles[agent].toLowerCase() + ".",
     );
-    if (!demo) return;
+    if (saved && !demo) return;
     if (saved) close();
     else message("No se guardó. Revisa el estado de la pieza.");
   }
   async function execute() {
-    if (!owner) return;
+    if (!owner || p.status === "scheduled" || p.status === "published") return;
     if (owner === "smm" && (n8nTest || !demo || brand.slug !== "bravat"))
       return;
     const scheduled_for = date ? instant(date) : null;
@@ -504,6 +509,44 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
     warning.push(
       "La pieza necesita el logo de " + brand.name + ". Revisa Guía de marca.",
     );
+  // El diálogo de decisión se abre después de que el panel tomó el foco.
+  // Un arrastre solo abre esta confirmación. Ningún envío se activa al montar.
+  const consumed = useRef(false);
+  const canPublish = !!(
+    allowBuffer &&
+    canReview &&
+    !p.is_sample &&
+    !n8nTest &&
+    (pending || p.status === "approved")
+  );
+  const blocked = warning.length > 0;
+  useLayoutEffect(() => {
+    if (!initialIntent || consumed.current || !canReview || p.is_sample) return;
+    const handle = requestAnimationFrame(() => {
+      consumed.current = true;
+      if (
+        initialIntent === "rejected" ||
+        initialIntent === "changes_requested"
+      ) {
+        if (pending && (!n8nTest || initialIntent === "rejected"))
+          decide(initialIntent);
+      } else if (!blocked && !n8nTest) {
+        if (canPublish || (simulatedSchedule && initialIntent === "scheduled"))
+          setProgramming(true);
+        else if (pending && initialIntent === "approved") decide("approved");
+      }
+    });
+    return () => cancelAnimationFrame(handle);
+  }, [
+    initialIntent,
+    canReview,
+    p.is_sample,
+    pending,
+    n8nTest,
+    blocked,
+    canPublish,
+    simulatedSchedule,
+  ]);
   return (
     <Modal wide title={p.title} close={close}>
       <div className={"reviewGrid " + styles.layout}>
@@ -636,7 +679,7 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
         <section
           className={
             styles.actions +
-            (pending && user.role === "supervisor" && !p.is_sample
+            ((pending || canPublish) && canReview && !p.is_sample
               ? " " + styles.sticky
               : "")
           }
@@ -644,30 +687,18 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
           {p.is_sample ? (
             <p className="notice">Ejemplo de solo lectura.</p>
           ) : pending ? (
-            user.role === "supervisor" ? (
+            canReview ? (
               <div className="stack decisions">
                 {!n8nTest && (
                   <div className={styles.accept}>
-                    {allowBuffer && (
-                      <button
-                        type="button"
-                        className="primary approve"
-                        disabled={busy || warning.length > 0 || !artReady}
-                        onClick={() => {
-                          problem("");
-                          setProgramming(true);
-                        }}
-                      >
-                        <CalendarCheck size={19} />
-                        Aprobar y programar
-                      </button>
-                    )}
                     <button
-                      className={allowBuffer ? "btn" : "primary approve"}
-                      disabled={busy || warning.length > 0 || !artReady}
+                      className="primary approve"
+                      type="button"
+                      disabled={busy || blocked || !artReady || running}
                       onClick={() => {
                         problem("");
-                        decide("approved");
+                        if (canPublish) setProgramming(true);
+                        else decide("approved");
                       }}
                     >
                       <CircleCheckBig size={19} />
@@ -704,9 +735,23 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
               </div>
             ) : (
               <div className="notice">
-                La decisión corresponde al Director Creativo.
+                Se requiere acceso de Admin o Director.
               </div>
             )
+          ) : canPublish || simulatedSchedule ? (
+            <div className="stack decisions">
+              <button
+                type="button"
+                className="primary"
+                disabled={busy || blocked || !artReady || running}
+                onClick={() => setProgramming(true)}
+              >
+                <CalendarCheck size={18} />{" "}
+                {simulatedSchedule
+                  ? "Simular programación"
+                  : "Publicar o programar"}
+              </button>
+            </div>
           ) : (
             owner &&
             !(n8nTest && owner === "smm") && (
@@ -715,16 +760,6 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
                   {assigned?.name}
                   {!assigned?.is_active && " · En pausa"}
                 </h3>
-                {demo && brand.slug === "bravat" && p.status === "approved" && (
-                  <label>
-                    Horario de Tijuana
-                    <input
-                      type="datetime-local"
-                      value={date}
-                      onChange={(e) => schedule(e.target.value)}
-                    />
-                  </label>
-                )}
                 {owner === "smm" && (!demo || brand.slug !== "bravat") ? (
                   <p>
                     {p.status === "published"
@@ -739,8 +774,16 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
                               ? "Verifica los envíos antes de publicar."
                               : "Aprobada sin programar."}
                   </p>
-                ) : scheduleDue ? (
-                  <p>En espera de la hora programada.</p>
+                ) : p.status === "scheduled" || p.status === "published" ? (
+                  <p>
+                    {p.status === "published"
+                      ? "Resultados por canal."
+                      : demo
+                        ? "Programación simulada. Sin envío a redes."
+                        : scheduleDue
+                          ? "En espera de la hora programada."
+                          : "Verifica el estado en Buffer."}
+                  </p>
                 ) : running ? (
                   <p>Ejecución en curso.</p>
                 ) : !demo && !connections.gemini ? (
@@ -752,17 +795,7 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
                     onClick={execute}
                   >
                     <RefreshCw size={16} />
-                    {p.status === "approved"
-                      ? "Programar"
-                      : p.status === "scheduled"
-                        ? demo
-                          ? "Simular publicación"
-                          : "Enviar a publicar"
-                        : p.status === "published"
-                          ? "Actualizar métricas"
-                          : demo
-                            ? "Simular siguiente paso"
-                            : "Ejecutar agente"}
+                    {demo ? "Simular siguiente paso" : "Ejecutar agente"}
                   </button>
                 )}
                 {error && !decision && <p className="red">{error}</p>}
@@ -860,10 +893,10 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
                     </strong>
                     <small>
                       {dateLabel(e.created_at, true, true)} ·{" "}
-                      {e.reviewer_id
-                        ? "Director Creativo"
-                        : demo || p.is_sample
-                          ? "Ejemplo"
+                      {demo || p.is_sample
+                        ? "Ejemplo"
+                        : e.reviewer_id
+                          ? "Revisión del equipo"
                           : "Sistema"}
                     </small>
                     {e.comment && <p>{e.comment}</p>}
@@ -905,118 +938,183 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
           )}
         </section>
       </div>
-      {programming &&
-        allowBuffer &&
-        !n8nTest &&
-        pending &&
-        !p.is_sample &&
-        user.role === "supervisor" && (
-          <ScheduleOptions
-            piece={p}
-            source={source}
-            close={() => setProgramming(false)}
-            approveOnly={() => {
-              setProgramming(false);
-              decide("approved");
-            }}
-          />
-        )}
-      {decision && (!n8nTest || decision === "rejected") && (
-        <Modal
-          title={
-            decision === "approved"
-              ? "Confirmar aprobación"
-              : decision === "rejected"
-                ? "Rechazar pieza"
-                : "Pedir cambios"
-          }
-          close={() => decide(null)}
-        >
+      {programming && simulatedSchedule && (
+        <Modal title="Simular programación" close={() => setProgramming(false)}>
           <div className="stack">
             <strong>{p.title}</strong>
-            {decision === "changes_requested" ? (
-              <label>
-                Agente responsable
-                <Dropdown
-                  label="Agente responsable"
-                  value={agent}
-                  onChange={(value) => assign(value as AgentKey)}
-                  options={db.agents
-                    .filter((a) =>
-                      demo
-                        ? validAgent(a.key, p.format)
-                        : !["researcher", "smm"].includes(a.key),
-                    )
-                    .map((a) => ({
-                      value: a.key,
-                      label: a.name + (a.is_active ? "" : " · En pausa"),
-                      disabled: !a.is_active,
-                    }))}
-                />
-              </label>
-            ) : decision === "approved" ? (
-              <div className="notice">
-                <ShieldCheck size={19} />
-                {demo
-                  ? "Simulación sin envío a redes."
-                  : "La pieza quedará aprobada sin programar."}
-              </div>
-            ) : (
-              <p>La pieza se archivará con tu motivo.</p>
-            )}
-            {decision === "approved" && p.video_url && (
-              <label style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <input
-                  type="checkbox"
-                  checked={videoChecked}
-                  style={{ width: 18, height: 18 }}
-                  onChange={(event) => checkVideo(event.target.checked)}
-                />
-                Confirmo el logo de {brand.name} en todas las escenas.
-              </label>
-            )}
+            <p>Esta prueba no publica en redes.</p>
             <label>
-              {decision === "approved"
-                ? "Nota opcional"
-                : decision === "rejected"
-                  ? "Motivo del rechazo"
-                  : "Indica qué debe cambiar"}
-              <textarea
-                rows={4}
-                value={comment}
-                maxLength={5000}
-                onChange={(e) => write(e.target.value)}
+              Fecha y hora de Tijuana
+              <input
+                type="datetime-local"
+                value={date}
+                onChange={(e) => {
+                  problem("");
+                  schedule(e.target.value);
+                }}
               />
             </label>
-            {error && <p className="red">{error}</p>}
+            {error && (
+              <p role="alert" className="red">
+                {error}
+              </p>
+            )}
             <div className={styles.confirm}>
-              <button className="btn" onClick={() => decide(null)}>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setProgramming(false)}
+              >
                 Cancelar
               </button>
               <button
+                type="button"
+                className="primary"
                 disabled={
                   busy ||
-                  (decision === "changes_requested" &&
-                    !db.agents.some((a) => a.key === agent && a.is_active)) ||
-                  (decision === "approved" &&
-                    (warning.length > 0 ||
-                      !artReady ||
-                      (!!p.video_url && !videoChecked)))
+                  !date ||
+                  !assigned?.is_active ||
+                  !artReady ||
+                  blocked ||
+                  running
                 }
-                className={decision === "rejected" ? "danger" : "primary"}
-                onClick={review}
+                onClick={execute}
               >
-                <Check size={17} />
-                {decision === "approved"
-                  ? "Confirmar aprobación"
-                  : decision === "rejected"
-                    ? "Rechazar y archivar"
-                    : "Enviar solicitud"}
+                <CalendarCheck size={17} />
+                Simular programación
               </button>
             </div>
           </div>
         </Modal>
       )}
+      {programming && canPublish && (
+        <ScheduleOptions
+          piece={p}
+          source={source}
+          artReady={artReady && !blocked && !running}
+          initialMode={initialIntent === "scheduled" ? "date" : "now"}
+          close={() => setProgramming(false)}
+        />
+      )}
+      {decision &&
+        pending &&
+        canReview &&
+        !p.is_sample &&
+        (!n8nTest || decision === "rejected") && (
+          <Modal
+            title={
+              decision === "approved"
+                ? "Confirmar aprobación"
+                : decision === "rejected"
+                  ? "Rechazar pieza"
+                  : "Pedir cambios"
+            }
+            close={() => {
+              problem("");
+              write("");
+              decide(null);
+            }}
+          >
+            <div className="stack">
+              <strong>{p.title}</strong>
+              {decision === "changes_requested" ? (
+                <label>
+                  Agente responsable
+                  <Dropdown
+                    label="Agente responsable"
+                    value={agent}
+                    onChange={(value) => assign(value as AgentKey)}
+                    options={eligibleAgents.map((a) => ({
+                      value: a.key,
+                      label: a.name + (a.is_active ? "" : " · En pausa"),
+                      disabled: !a.is_active,
+                    }))}
+                  />
+                </label>
+              ) : decision === "approved" ? (
+                <div className="notice">
+                  <ShieldCheck size={19} />
+                  {demo
+                    ? "Simulación sin envío a redes."
+                    : "La pieza quedará aprobada sin programar."}
+                </div>
+              ) : (
+                <p>La pieza se archivará con tu motivo.</p>
+              )}
+              {decision === "approved" && !artReady && (
+                <p role="status">
+                  Verifica la vista previa y el logo antes de continuar.
+                </p>
+              )}
+              {decision === "approved" && p.video_url && (
+                <label
+                  style={{ display: "flex", alignItems: "center", gap: 10 }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={videoChecked}
+                    style={{ width: 18, height: 18 }}
+                    onChange={(event) => checkVideo(event.target.checked)}
+                  />
+                  Confirmo el logo de {brand.name} en todas las escenas.
+                </label>
+              )}
+              <label>
+                {decision === "approved"
+                  ? "Nota opcional"
+                  : decision === "rejected"
+                    ? "Motivo del rechazo"
+                    : "Indica qué debe cambiar"}
+                <textarea
+                  rows={4}
+                  value={comment}
+                  maxLength={5000}
+                  required={decision !== "approved"}
+                  onChange={(e) => {
+                    problem("");
+                    write(e.target.value);
+                  }}
+                />
+              </label>
+              {error && <p className="red">{error}</p>}
+              <div className={styles.confirm}>
+                <button
+                  className="btn"
+                  onClick={() => {
+                    problem("");
+                    write("");
+                    decide(null);
+                  }}
+                >
+                  Cancelar
+                </button>
+                <button
+                  disabled={
+                    busy ||
+                    (decision !== "approved" && !comment.trim()) ||
+                    (decision === "changes_requested" &&
+                      !eligibleAgents.some(
+                        (a) => a.key === agent && a.is_active,
+                      )) ||
+                    (decision === "approved" &&
+                      (warning.length > 0 ||
+                        !artReady ||
+                        (!!p.video_url && !videoChecked)))
+                  }
+                  className={decision === "rejected" ? "danger" : "primary"}
+                  onClick={review}
+                >
+                  <Check size={17} />
+                  {decision === "approved"
+                    ? "Confirmar aprobación"
+                    : decision === "rejected"
+                      ? "Rechazar y archivar"
+                      : "Enviar solicitud"}
+                </button>
+              </div>
+            </div>
+          </Modal>
+        )}
     </Modal>
   );
 }
