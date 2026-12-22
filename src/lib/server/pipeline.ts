@@ -1,3 +1,4 @@
+import { readMemory } from "./memory";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { day } from "../studio";
 import { editorialDay } from "../editorial";
@@ -24,6 +25,7 @@ type Context = {
   lease?: string;
   deadline: number;
   invoked?: boolean;
+  applied?: Set<string>;
 };
 const media: Channel[] = ["gbp", "facebook", "instagram", "tiktok"];
 const dailyStages: AgentKey[] = ["researcher", "director", "creator", "copy"];
@@ -80,6 +82,15 @@ async function execute(
 ) {
   const { db, brand, agents, user, lease, date } = ctx;
   const baseAgent = getAgent(agents, key);
+  const { ids, memory } = await readMemory(
+    db,
+    brand.id,
+    key,
+    input.piece?.channels?.length ? input.piece.channels : media,
+    input.piece?.id,
+  );
+  ctx.applied ??= new Set<string>();
+  for (const id of ids) ctx.applied.add(id);
   const focus = lease ? editorialDay(brand, date) : null;
   const agent = !focus
     ? baseAgent
@@ -137,7 +148,7 @@ async function execute(
     } = await generateStage(
       agent,
       brand,
-      { ...input, date },
+      { ...input, date, memory },
       async ({ model, duration_ms, error_message, nextModel }) => {
         const { error: attemptError } = await db.from("agent_runs").insert({
           ...identity,
@@ -264,7 +275,11 @@ async function draft(ctx: Context) {
       p_lease: lease,
       p_ideas: ideas,
       p_index: answer.idea_index,
-      p_draft: { ...brief, ...copy },
+      p_draft: {
+        ...brief,
+        ...copy,
+        applied_learning_ids: [...(ctx.applied ?? [])],
+      },
     });
     check(commit, "No se pudo guardar la pieza para revisión.");
     if (!id) throw new ApiError(503, "No se confirmó la pieza.");
@@ -423,7 +438,17 @@ export async function runSelected(
   }
   const updated = await db
     .from("content_pieces")
-    .update({ ...patch, status: "pending_approval", assigned_agent_key: null })
+    .update({
+      ...patch,
+      applied_learning_ids: [
+        ...new Set([
+          ...(piece.applied_learning_ids ?? []),
+          ...(ctx.applied ?? []),
+        ]),
+      ],
+      status: "pending_approval",
+      assigned_agent_key: null,
+    })
     .eq("id", piece.id)
     .eq("brand_id", brandId)
     .eq("status", piece.status)
