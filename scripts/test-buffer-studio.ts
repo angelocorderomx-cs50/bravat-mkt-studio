@@ -198,7 +198,7 @@ async function test() {
                     post: {
                       id: "ok-" + post.channelId,
                       dueAt: date,
-                      status: "scheduled",
+                      status: post.mode === "shareNow" ? "sent" : "scheduled",
                     },
                   },
           },
@@ -299,7 +299,15 @@ async function test() {
       if (path === "content_pieces") {
         assert.equal(p.get("id"), "eq." + piece.id);
         if (method === "GET") {
-          assert.equal(p.get("status"), "eq.pending_approval");
+          assert.equal(
+            p.get("status"),
+            p.has("brands.slug")
+              ? "in.(pending_approval,approved)"
+              : "eq." +
+                  (piece.status === "approved"
+                    ? "approved"
+                    : "pending_approval"),
+          );
           assert.equal(p.get("updated_at"), "eq." + version);
           if (p.has("brands.slug")) {
             assert.equal(p.get("brands.slug"), "eq.bravat");
@@ -311,7 +319,9 @@ async function test() {
             ]);
           }
           return Response.json(
-            piece.status === "pending_approval" ? [piece] : [],
+            ["pending_approval", "approved"].includes(piece.status)
+              ? [piece]
+              : [],
           );
         }
         assert.equal(method, "PATCH");
@@ -323,6 +333,11 @@ async function test() {
         Object.assign(piece, body);
         return Response.json([{ id: piece.id }]);
       }
+      if (path === "rpc/studio_can_publish")
+        return Response.json(
+          piece.status === "approved" &&
+            !piece.buffer_selected_channels?.length,
+        );
       if (path === "rpc/studio_action") {
         assert.equal(body.p_user_id, creative);
         assert.equal(body.p_action.action, "approved");
@@ -436,8 +451,8 @@ async function test() {
       false,
     );
     await assert.rejects(
-      mutate(creative, "admin", review),
-      /Director Creativo/,
+      mutate(creative, "unknown", review),
+      /Admin o Director/,
     );
     await assert.rejects(approve({ video_logo_confirmed: false }), /logo/);
     piece = { ...source, brand_id: corca.id };
@@ -503,7 +518,7 @@ async function test() {
     const partial = await approve({
       channels: ["facebook", "instagram", "tiktok"],
     });
-    assert.match(partial.warning ?? "", /Ya programada en Facebook/);
+    assert.match(partial.warning ?? "", /Enviada a Buffer en Facebook/);
     assert.match(partial.warning ?? "", /Instagram/);
     assert.match(partial.warning ?? "", /TikTok/);
     assert.deepEqual(piece.buffer_post_ids, { facebook: "ok-fb" });
@@ -570,6 +585,20 @@ async function test() {
       });
     }
     assert.equal(stored.size, 6);
+    piece = { ...source };
+    const beforeCount = approvals;
+    await mutate(creative, "admin", { ...review, publish_now: true });
+    assert.equal(requests.at(-1)?.mode, "shareNow");
+    assert.equal(piece.status, "published");
+    assert.equal(approvals, beforeCount + 1);
+    piece = { ...source, status: "approved" };
+    await approve({ already_approved: true, publish_now: true });
+    assert.equal(piece.status, "published");
+    assert.equal(
+      approvals,
+      beforeCount + 1,
+      "programar una versión aprobada no repite la decisión",
+    );
     assert.ok(!JSON.stringify([runs, partial]).includes(key));
     assert.deepEqual(errors, []);
     console.log(

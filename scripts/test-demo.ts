@@ -73,7 +73,10 @@ for (const format of [
     comment: "Revisa el tono.",
     expected_updated_at: db.pieces[0].updated_at,
   };
-  assert.throws(() => simulate(db, review, "admin"));
+  assert.equal(
+    simulate(db, review, "admin").pieces[0].status,
+    "changes_requested",
+  );
   db = simulate(db, review);
   assert.equal(db.pieces[0].assigned_agent_key, "copy");
   assert.throws(() => simulate(db, publish));

@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { sendReviewEmail } from "../src/lib/email";
+import { randomBytes, randomUUID } from "node:crypto";
+import {
+  invitationOrigin,
+  invitationTemplate,
+  sendInvitation,
+  sendReviewEmail,
+} from "../src/lib/email";
 import { POST } from "../src/app/api/actions/test-email/route";
 
 async function test() {
@@ -31,6 +36,7 @@ async function test() {
   const fallback = "prueba@example.com";
   let email = profile;
   let hasReviewer = true;
+  const extraReviewers = new Map<string, string | undefined>();
   let serviceStatus = 200;
   let lookups = 0;
   globalThis.fetch = async (input, init) => {
@@ -40,12 +46,19 @@ async function test() {
       lookups++;
       if (url.pathname === "/rest/v1/studio_members") {
         assert.equal(url.searchParams.get("role"), "eq.supervisor");
-        return Response.json(hasReviewer ? [{ user_id: reviewer }] : []);
+        return Response.json([
+          ...(hasReviewer ? [{ user_id: reviewer }] : []),
+          ...[...extraReviewers.keys()].map((user_id) => ({ user_id })),
+        ]);
       }
-      assert.equal(url.pathname, "/auth/v1/admin/users/" + reviewer);
+      const id = url.pathname.slice("/auth/v1/admin/users/".length);
+      assert.ok(id === reviewer || extraReviewers.has(id));
       return Response.json({
-        id: reviewer,
-        user_metadata: { studio_notification_email: email },
+        id,
+        user_metadata: {
+          studio_notification_email:
+            id === reviewer ? email : extraReviewers.get(id),
+        },
       });
     }
     assert.equal(url.href, "https://api.resend.com/emails");
@@ -136,8 +149,133 @@ async function test() {
   );
   assert.equal((await POST(crossSite)).status, 403);
   assert.equal(requests.length, 8);
+  serviceStatus = 200;
+  const second = "otra-persona@example.com";
+  extraReviewers.set(randomUUID(), second);
+  extraReviewers.set(randomUUID(), profile.toUpperCase());
+  extraReviewers.set(randomUUID(), undefined);
+  assert.equal((await sendReviewEmail(pieces)).status, "sent");
+  const separate = requests.slice(8);
+  assert.equal(separate.length, 2);
+  assert.deepEqual(
+    separate.map((r) => JSON.parse(r.body).to),
+    [[profile], [second]],
+  );
+  assert.notEqual(separate[0].key, separate[1].key);
+  assert.ok(!separate[0].body.includes(second));
+  assert.ok(!separate[1].body.includes(profile));
+  assert.ok(!separate[1].body.includes(fallback));
+
+  extraReviewers.clear();
+  extraReviewers.set(randomUUID(), undefined);
+  hasReviewer = false;
+  assert.equal((await sendReviewEmail(pieces)).status, "sent");
+  assert.deepEqual(JSON.parse(requests.at(-1)!.body).to, [fallback]);
+
+  const beforeInvites = lookups;
+  const origin = "https://studio.invalid";
+  const invitation = {
+    email: "directora@example.com",
+    name: 'Renée & <img src="X" onerror="alert(1)">',
+    role: "director" as const,
+    token: randomBytes(32).toString("base64url"),
+    deliveryId: randomUUID(),
+  };
+  const link = origin + "/invitacion#token=" + invitation.token;
+  const preview = invitationTemplate({ ...invitation, origin, url: link });
+  assert.equal(invitationOrigin(), origin);
+  assert.match(preview.subject, /Bravat MKT Studio/);
+  assert.match(preview.html, /Renée &amp; &lt;img/);
+  assert.doesNotMatch(preview.html, /<img src="X"/);
+  assert.match(preview.html, /<meta name="viewport"/);
+  assert.ok(preview.html.includes(origin + "/assets/bravat-logo.png"));
+  for (const version of [preview.text, preview.html]) {
+    assert.ok(version.includes(invitation.email));
+    assert.ok(version.includes(link));
+    assert.ok(version.includes("Director"));
+    assert.ok(version.includes("aprobar publicaciones"));
+    assert.ok(version.includes("Crear mi contraseña"));
+    assert.ok(version.includes("48 horas"));
+    assert.ok(version.includes("una vez"));
+  }
+  const success = await sendInvitation(invitation);
+  assert.equal(success.status, "sent", success.message);
+  assert.ok(!success.message.includes(invitation.token));
+  const post = requests.at(-1)!;
+  assert.equal(post.key, "studio/invitacion/" + invitation.deliveryId);
+  assert.ok(!post.key.includes(invitation.token));
+  assert.deepEqual(JSON.parse(post.body), {
+    from: process.env.EMAIL_FROM,
+    to: [invitation.email],
+    ...preview,
+  });
+  assert.ok(preview.html.includes('href="' + link + '"'));
+  assert.equal((await sendInvitation(invitation)).status, "sent");
+  assert.deepEqual(requests.at(-1), post);
+
+  const admin = {
+    ...invitation,
+    role: "admin" as const,
+    name: " ",
+    deliveryId: randomUUID(),
+  };
+  assert.equal((await sendInvitation(admin)).status, "sent");
+  const next = requests.at(-1)!;
+  assert.notEqual(next.key, post.key);
+  const adminContent = JSON.parse(next.body);
+  assert.match(adminContent.text, /Te damos la bienvenida/);
+  assert.match(adminContent.html, /Admin/);
+  assert.match(adminContent.text, /invitar al equipo/);
+  assert.match(adminContent.text, /aprobar publicaciones/);
+  assert.equal(beforeInvites, lookups);
+
+  const validFrom = process.env.EMAIL_FROM;
+  const initial = requests.length;
+  for (const url of [
+    "http://studio.invalid",
+    "https://name:pass@studio.invalid",
+    "https://studio.invalid/ajustes",
+    origin + "/?url=evil",
+    origin + "/#test",
+    "",
+  ]) {
+    process.env.NEXT_PUBLIC_APP_URL = url;
+    assert.throws(invitationOrigin, /NEXT_PUBLIC_APP_URL/);
+    assert.equal((await sendInvitation(invitation)).status, "failed");
+  }
+  process.env.NEXT_PUBLIC_APP_URL = origin;
+  for (const from of [
+    "",
+    "sin-correo",
+    "prueba@example.com\r\nBcc:otro@example.com",
+    "Bravat <onboarding@resend.dev>",
+  ]) {
+    process.env.EMAIL_FROM = from;
+    assert.equal((await sendInvitation(invitation)).status, "failed");
+  }
+  process.env.EMAIL_FROM = validFrom;
+  process.env.RESEND_API_KEY = "";
+  assert.equal((await sendInvitation(invitation)).status, "failed");
+  process.env.RESEND_API_KEY = apiKey;
+  for (const override of [
+    { email: "a@example.com,b@example.com" },
+    { token: "mal#token" },
+    { deliveryId: invitation.token },
+  ]) {
+    assert.equal(
+      (await sendInvitation({ ...invitation, ...override })).status,
+      "failed",
+    );
+  }
+  assert.equal(initial, requests.length);
+  for (serviceStatus of [403, 429, 500, 0]) {
+    const failure = await sendInvitation(invitation);
+    assert.equal(failure.status, "failed");
+    assert.ok(!failure.message.includes(apiKey));
+    assert.ok(!failure.message.includes(invitation.token));
+  }
   console.log(
-    "Correo verificado en simulación. Marcas, canales, destinatarios, reintentos y errores.",
+    "Correo verificado en simulación. Invitaciones por rol, privacidad, destinatarios únicos, reintentos y errores.",
   );
 }
 

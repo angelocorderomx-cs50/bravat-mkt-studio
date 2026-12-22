@@ -78,6 +78,8 @@ export const actionBody = z.discriminatedUnion("type", [
       expected_updated_at: instant,
       video_logo_confirmed: z.boolean().optional(),
       program: z.boolean().optional(),
+      publish_now: z.boolean().optional(),
+      already_approved: z.boolean().optional(),
       channels: channels.optional(),
       scheduled_for: instant.nullable().optional(),
       buffer_assets: z.partialRecord(channel, z.array(uuid).max(35)).optional(),
@@ -86,8 +88,12 @@ export const actionBody = z.discriminatedUnion("type", [
     .refine(
       (value) =>
         value.program
-          ? value.action === "approved" && Boolean(value.channels?.length)
+          ? value.action === "approved" &&
+            Boolean(value.channels?.length) &&
+            !(value.publish_now && value.scheduled_for)
           : !(
+              value.publish_now ||
+              value.already_approved ||
               value.channels ||
               value.scheduled_for ||
               value.buffer_assets ||

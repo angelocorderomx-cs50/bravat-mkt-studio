@@ -76,12 +76,12 @@ export function simulate(
       d.pieces.find((x) => x.id === a.piece_id) ??
       fail("No encontramos la pieza.");
     if (
-      role !== "supervisor" ||
+      (role !== "supervisor" && role !== "admin") ||
       p.status !== "pending_approval" ||
       p.updated_at !== a.expected_updated_at
     )
       fail(
-        "La decisión requiere una versión vigente y el perfil de Director Creativo.",
+        "La decisión requiere una versión vigente y el perfil de Director o Admin.",
       );
     if (a.action !== "approved" && !a.comment.trim())
       fail("Agrega una nota antes de continuar.");

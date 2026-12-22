@@ -350,8 +350,8 @@ function BravatSettings({ bravat }: { bravat: Brand }) {
         </p>
       ) : data && !admin ? (
         <p>
-          Administración vincula las cuentas. El Director Creativo aprueba y
-          programa.
+          Administración vincula las cuentas. Admin y Director aprueban y
+          programan.
         </p>
       ) : data ? (
         <p>Solo Bravat. Las cuentas nuevas quedan en pausa.</p>

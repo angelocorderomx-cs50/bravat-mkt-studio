@@ -36,6 +36,8 @@ import type {
   User,
   Status,
 } from "../lib/types";
+export type PieceIntent =
+  "approved" | "rejected" | "changes_requested" | "scheduled" | "published";
 export type State = ReturnType<typeof scope> & {
   db: StudioData;
   brand: Brand;
@@ -46,12 +48,35 @@ export type State = ReturnType<typeof scope> & {
   bufferHealth?: "unconfigured" | "offline" | "connected" | "unknown";
   act: (action: Action, success: string) => Promise<boolean>;
   go: (page: string) => void;
-  open: (piece: Piece) => void;
+  open: (piece: Piece, intent?: PieceIntent) => void;
+  pieceIntent?: PieceIntent;
   notify: (s: string, bad?: boolean) => void;
   reset: () => void;
   switchBrand: (id: string) => void;
   refresh: () => void;
 };
+export function isTestPiece(p: Piece, db: StudioData): boolean {
+  const trend = db.trends.find(
+    (t) => t.id === p.trend_id && t.brand_id === p.brand_id,
+  );
+  // Misma identificación que studio_n8n_test en la migración 002.
+  return (
+    /\[PRUEBA N8N\]/i.test(
+      JSON.stringify([
+        p.title,
+        p.goal,
+        p.pillar,
+        p.brief,
+        p.script,
+        p.copy_by_channel,
+        p.hooks_ab,
+        p.cta,
+        p.design_assets,
+        trend?.title,
+      ]),
+    ) || /#prueba-n8n$/i.test(trend?.source_url ?? "")
+  );
+}
 export const Context = createContext<State | null>(null);
 export const useStudio = () => useContext(Context)!;
 export function Logo({
@@ -192,11 +217,13 @@ export function Modal({
   children,
   close,
   wide = false,
+  locked = false,
 }: {
   title: string;
   children: ReactNode;
   close: () => void;
   wide?: boolean;
+  locked?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -204,7 +231,7 @@ export function Modal({
   const drawerClosing = useContext(ClosingContext);
   const closing = leaving || drawerClosing;
   function dismiss() {
-    if (closing) return;
+    if (closing || locked) return;
     if (wide || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       close();
       return;
@@ -237,7 +264,13 @@ export function Modal({
       <div className="dialogShell">
         <div className="modalHead">
           <h2>{title}</h2>
-          <button className="iconbtn" aria-label="Cerrar" onClick={dismiss}>
+          <button
+            type="button"
+            className="iconbtn"
+            aria-label="Cerrar"
+            disabled={locked}
+            onClick={dismiss}
+          >
             <X size={20} />
           </button>
         </div>

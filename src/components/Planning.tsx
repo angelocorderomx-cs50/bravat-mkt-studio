@@ -1,6 +1,13 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type FormEvent,
+} from "react";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -11,6 +18,8 @@ import {
   Clock3,
   ExternalLink,
   Filter,
+  GripVertical,
+  MoveRight,
   MessagesSquare,
   Search,
   TrendingUp,
@@ -25,6 +34,9 @@ import {
   Social,
   StatusPill,
   useStudio,
+  isTestPiece,
+  type PieceIntent,
+  type State,
 } from "./ui";
 import {
   add,
@@ -33,6 +45,7 @@ import {
   dateLabel,
   formats,
   keys,
+  link,
   monday,
   pieceDay,
   roles,
@@ -82,68 +95,237 @@ const columns: [Status, string][] = [
   ["rejected", "#8594a3"],
 ];
 
-function BoardCard({ piece: p }: { piece: Piece }) {
-  const { brand, today, open, runs } = useStudio();
+type Move = { to: Status; label: string; intent?: PieceIntent };
+const reviewMove = (to: PieceIntent, label: string): Move => ({
+  to,
+  label,
+  intent: to,
+});
+
+// La tarjeta nunca cambia un estado por su cuenta. Cada destino representa una
+// acción permitida del servidor o abre la confirmación de la decisión humana.
+function movesFor(piece: Piece, state: State): Move[] {
+  const { brand, db, demo, runs } = state;
+  if (
+    piece.is_sample ||
+    !brand.active ||
+    piece.brand_id !== brand.id ||
+    runs.some(
+      (r) =>
+        r.piece_id === piece.id &&
+        r.status === "running" &&
+        r.output_stage !== "learning",
+    )
+  )
+    return [];
+  if (isTestPiece(piece, db))
+    return piece.status === "pending_approval"
+      ? [reviewMove("rejected", "Rechazar")]
+      : [];
+  if (
+    demo &&
+    brand.slug === "bravat" &&
+    piece.status === "approved" &&
+    piece.assigned_agent_key === "smm" &&
+    db.agents.some((a) => a.key === "smm" && a.is_active)
+  ) {
+    return [reviewMove("scheduled", "Simular programación")];
+  }
+  const delivery =
+    brand.slug === "bravat" &&
+    !demo &&
+    (piece.format !== "reel_video" || !!link(piece.video_url)) &&
+    !Object.keys(piece.buffer_post_ids ?? {}).length &&
+    !piece.buffer_selected_channels?.length
+      ? [
+          reviewMove("scheduled", "Programar"),
+          reviewMove("published", "Publicar ahora"),
+        ]
+      : [];
+  if (piece.status === "pending_approval")
+    return [
+      reviewMove("approved", "Aprobar"),
+      reviewMove("changes_requested", "Pedir cambios"),
+      ...delivery,
+      reviewMove("rejected", "Rechazar"),
+    ];
+  if (piece.status === "approved") return delivery;
+  const owner = piece.assigned_agent_key;
+  if (
+    !owner ||
+    owner === "smm" ||
+    owner === "researcher" ||
+    !db.agents.some((a) => a.key === owner && a.is_active)
+  )
+    return [];
+  if (!demo) {
+    if (piece.status === "changes_requested")
+      return [
+        { to: "pending_approval", label: "Corregir con " + roles[owner] },
+      ];
+    if (piece.status === "idea" && owner === "director")
+      return [
+        { to: "brief_ready", label: "Generar desde brief" },
+        { to: "pending_approval", label: "Generar y revisar" },
+      ];
+    return [];
+  }
+  const next: Status =
+    owner === "director"
+      ? "brief_ready"
+      : owner === "creator"
+        ? "script_ready"
+        : owner === "copy" &&
+            !["text_post", "gbp_update"].includes(piece.format)
+          ? "copy_ready"
+          : owner === "designer" && piece.format === "reel_video"
+            ? "design_ready"
+            : "pending_approval";
+  return [{ to: next, label: "Simular " + stages[next].toLowerCase() }];
+}
+
+function BoardCard({
+  piece: p,
+  moves,
+  begin,
+  finish,
+  move,
+  dragging,
+}: {
+  piece: Piece;
+  moves: Move[];
+  begin: (event: DragEvent, piece: Piece) => void;
+  finish: () => void;
+  move: (piece: Piece, to: Status) => void;
+  dragging: boolean;
+}) {
+  const { brand, today, open, runs, busy } = useStudio();
   const active = runs.find(
-    (r) => r.piece_id === p.id && r.agent_key === p.assigned_agent_key,
+    (r) =>
+      r.piece_id === p.id &&
+      r.agent_key === p.assigned_agent_key &&
+      r.output_stage !== "learning",
   );
   const overdue =
     p.target_date &&
     p.target_date < today &&
     !["published", "rejected"].includes(p.status);
+  const movable = moves.length > 0 && !busy;
   return (
-    <button className="pl-tile" onClick={() => open(p)}>
-      <span className="pl-row pl-spread">
-        <span className="pl-row pl-brand">
-          <Logo small corca={brand.slug === "grupo-corca"} />
-          {brand.name}
+    <article
+      className="pl-tile"
+      draggable={movable}
+      data-dragging={dragging || undefined}
+      onDragStart={(e) => (movable ? begin(e, p) : e.preventDefault())}
+      onDragEnd={finish}
+    >
+      <button
+        type="button"
+        className="pl-open"
+        onClick={() => open(p)}
+        aria-label={"Revisar " + p.title}
+      >
+        <span className="pl-row pl-spread">
+          <span className="pl-row pl-brand">
+            {movable ? (
+              <GripVertical size={16} aria-hidden />
+            ) : (
+              <Logo small corca={brand.slug === "grupo-corca"} />
+            )}
+            {brand.name}
+          </span>
+          <Networks list={p.channels} />
         </span>
-        <Networks list={p.channels} />
-      </span>
-      <span className="pl-row pl-lead">
-        <Cover p={p} />
-        <span>
-          <small>{formats[p.format]}</small>
-          <strong>{p.title}</strong>
+        <span className="pl-row pl-lead">
+          <Cover p={p} />
+          <span>
+            <small>{formats[p.format]}</small>
+            <strong>{p.title}</strong>
+          </span>
         </span>
-      </span>
-      {p.assigned_agent_key && (
-        <span
-          className={
-            "pl-owner" + (active?.status === "failed" ? " pl-warn" : "")
-          }
-        >
-          {roles[p.assigned_agent_key]}
-          {active?.status === "failed"
-            ? " · Error"
-            : active?.status === "running"
-              ? " · En curso"
-              : ""}
-        </span>
-      )}
-      <span className="pl-row pl-spread pl-meta">
-        <span
-          className={"pl-row" + (overdue ? " pl-warn" : "")}
-          title="Fecha objetivo"
-        >
-          <CalendarDays size={14} />
-          {p.target_date === today ? "Hoy" : dateLabel(p.target_date)}
-        </span>
-        {p.revision_count > 0 && (
-          <span className="pl-row">
-            <MessagesSquare size={14} />
-            {p.revision_count} rev.
+        {p.assigned_agent_key && (
+          <span
+            className={
+              "pl-owner" + (active?.status === "failed" ? " pl-warn" : "")
+            }
+          >
+            {roles[p.assigned_agent_key]}
+            {active?.status === "failed"
+              ? " · Error"
+              : active?.status === "running"
+                ? " · En curso"
+                : ""}
           </span>
         )}
-      </span>
-    </button>
+        <span className="pl-row pl-spread pl-meta">
+          <span
+            className={"pl-row" + (overdue ? " pl-warn" : "")}
+            title="Fecha objetivo"
+          >
+            <CalendarDays size={14} />
+            {p.target_date === today ? "Hoy" : dateLabel(p.target_date)}
+          </span>
+          {p.revision_count > 0 && (
+            <span className="pl-row">
+              <MessagesSquare size={14} /> {p.revision_count} rev.
+            </span>
+          )}
+        </span>
+      </button>
+      {moves.length > 0 && (
+        <div className="pl-row pl-tile-actions">
+          {moves.some((m) => m.to === "approved") && (
+            <button
+              type="button"
+              className="primary"
+              disabled={!movable}
+              aria-label={"Aprobar " + p.title}
+              onClick={() => move(p, "approved")}
+            >
+              <CircleCheck size={15} />
+              Aprobar
+            </button>
+          )}
+          {moves.length === 1 ? (
+            <button
+              type="button"
+              className="btn"
+              disabled={!movable}
+              onClick={() => move(p, moves[0].to)}
+            >
+              <MoveRight size={15} />
+              {moves[0].label}
+            </button>
+          ) : (
+            <Dropdown
+              label={"Mover " + p.title}
+              className="pl-move"
+              value=""
+              disabled={!movable}
+              options={[
+                { label: "Mover", value: "", disabled: true },
+                ...moves.map((m) => ({ label: m.label, value: m.to })),
+              ]}
+              onChange={(target) => move(p, target as Status)}
+            />
+          )}
+        </div>
+      )}
+    </article>
   );
 }
 
+const dragType = "application/x-bravat-studio-piece";
+
 export function Pipeline() {
-  const { pieces, brand, go } = useStudio();
+  const studio = useStudio();
+  const { pieces, brand, go, busy, act, open, notify, connections, demo } =
+    studio;
   const [channel, filter] = useState<FilterValue>("");
   const board = useRef<HTMLDivElement>(null);
+  const [dragged, drag] = useState<Piece | null>(null);
+  const [over, hover] = useState<Status | null>(null);
+  const scrolling = useRef({ frame: 0, amount: 0 });
   const filtered = pieces
     .filter((p) => !channel || p.channels.includes(channel))
     .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
@@ -152,6 +334,22 @@ export function Pipeline() {
     color,
     items: filtered.filter((p) => p.status === status),
   }));
+  const moves = new Map(filtered.map((p) => [p.id, movesFor(p, studio)]));
+  const restored = useRef(false);
+  const firstAvailable = lanes.findIndex((lane) => lane.items.length > 0);
+  const firstReview = lanes.findIndex(
+    (lane) => lane.status === "pending_approval" && lane.items.length > 0,
+  );
+
+  useLayoutEffect(() => {
+    if (restored.current || !board.current || firstAvailable < 0) return;
+    restored.current = true;
+    const col = board.current.children.item(
+      firstReview >= 0 ? firstReview : firstAvailable,
+    ) as HTMLElement | null;
+    if (col) board.current.scrollLeft = col.offsetLeft - 4;
+  }, [firstReview, firstAvailable, channel]);
+
   function jump(index: number) {
     const strip = board.current;
     const column = strip?.children.item(index) as HTMLElement | null;
@@ -169,6 +367,74 @@ export function Pipeline() {
       behavior: "auto",
     });
   }
+  function stopScroll() {
+    cancelAnimationFrame(scrolling.current.frame);
+    scrolling.current.frame = 0;
+    scrolling.current.amount = 0;
+  }
+  function autoScroll(x: number) {
+    const strip = board.current;
+    if (!strip) return;
+    const { left, right } = strip.getBoundingClientRect();
+    const edge = Math.min(70, (right - left) / 5);
+    const direction = x < left + edge ? -1 : x > right - edge ? 1 : 0;
+    if (!direction) return stopScroll();
+    scrolling.current.amount = direction * 12;
+    if (scrolling.current.frame) return;
+    const tick = () => {
+      if (!board.current || !scrolling.current.amount) return;
+      board.current.scrollLeft += scrolling.current.amount;
+      scrolling.current.frame = requestAnimationFrame(tick);
+    };
+    scrolling.current.frame = requestAnimationFrame(tick);
+  }
+  useEffect(() => () => stopScroll(), []);
+  function finish() {
+    stopScroll();
+    drag(null);
+    hover(null);
+  }
+  function begin(event: DragEvent, piece: Piece) {
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData(dragType, piece.id);
+    drag(piece);
+  }
+  function move(piece: Piece, to: Status) {
+    if (busy || piece.status === to) return;
+    const live = filtered.find((p) => p.id === piece.id);
+    if (
+      !live ||
+      live.status !== piece.status ||
+      live.updated_at !== piece.updated_at
+    ) {
+      notify("La pieza cambió. Vuelve a abrirla antes de continuar.", true);
+      return;
+    }
+    const target = moves.get(piece.id)?.find((m) => m.to === to);
+    if (!target) {
+      notify("Esa etapa no está disponible para esta pieza.", true);
+      return;
+    }
+    if (target.intent) {
+      open(live, target.intent);
+      return;
+    }
+    if (!live.assigned_agent_key) return;
+    if (!demo && !connections.gemini) {
+      notify("Configura Gemini en Ajustes para ejecutar al agente.", true);
+      return;
+    }
+    void act(
+      {
+        type: "dispatch",
+        agent_key: live.assigned_agent_key,
+        brand_id: brand.id,
+        piece_id: live.id,
+      },
+      demo ? "Paso simulado." : "Pieza lista para revisar.",
+    );
+  }
+
   return (
     <>
       <Heading
@@ -177,11 +443,16 @@ export function Pipeline() {
           brand.name +
           " · " +
           filtered.length +
-          " " +
-          (filtered.length === 1 ? "pieza" : "piezas")
+          (filtered.length === 1 ? " pieza" : " piezas")
         }
       >
-        <ChannelFilter value={channel} change={filter} />
+        <ChannelFilter
+          value={channel}
+          change={(c) => {
+            restored.current = false;
+            filter(c);
+          }}
+        />
         <button className="primary" onClick={() => go("tendencias")}>
           <TrendingUp size={17} />
           Ver tendencias
@@ -201,6 +472,11 @@ export function Pipeline() {
             })),
           ]}
         />
+        <small className="pl-guidance" role="status">
+          {dragged
+            ? "Suelta en una etapa resaltada."
+            : "Arrastra una pieza o usa Mover."}
+        </small>
         <div className="pl-row">
           <button
             className="btn pl-square"
@@ -225,26 +501,72 @@ export function Pipeline() {
           aria-label="Etapas de producción"
           role="region"
           tabIndex={0}
+          data-moving={!!dragged || undefined}
+          onDragOver={(e) => {
+            if (dragged) autoScroll(e.clientX);
+          }}
+          onDragLeave={(e) => {
+            if (
+              !(e.relatedTarget instanceof Node) ||
+              !e.currentTarget.contains(e.relatedTarget)
+            ) {
+              stopScroll();
+              hover(null);
+            }
+          }}
+          onDrop={finish}
         >
-          {lanes.map(({ status, color, items }) => (
-            <section
-              key={status}
-              className="pl-lane"
-              tabIndex={-1}
-              aria-label={stages[status]}
-            >
-              <h3 className="pl-row">
-                <i className="pl-dot" style={{ backgroundColor: color }} />
-                {stages[status]}
-                <span>{items.length}</span>
-              </h3>
-              {items.length ? (
-                items.map((p) => <BoardCard key={p.id} piece={p} />)
-              ) : (
-                <div className="pl-blank">Sin piezas</div>
-              )}
-            </section>
-          ))}
+          {lanes.map(({ status, color, items }) => {
+            const valid =
+              dragged && moves.get(dragged.id)?.some((m) => m.to === status);
+            return (
+              <section
+                key={status}
+                className="pl-lane"
+                tabIndex={-1}
+                aria-label={stages[status]}
+                data-stage={status}
+                data-target={
+                  valid ? (over === status ? "active" : "ready") : undefined
+                }
+                onDragOver={(e) => {
+                  if (!dragged) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = valid ? "move" : "none";
+                  hover(valid ? status : null);
+                }}
+                onDrop={(e) => {
+                  if (!dragged) return;
+                  e.preventDefault();
+                  if (e.dataTransfer.getData(dragType) === dragged.id)
+                    move(dragged, status);
+                }}
+              >
+                <h3 className="pl-row">
+                  <i className="pl-dot" style={{ backgroundColor: color }} />
+                  {stages[status]}
+                  <span>{items.length}</span>
+                </h3>
+                {items.length ? (
+                  items.map((p) => (
+                    <BoardCard
+                      key={p.id}
+                      piece={p}
+                      moves={moves.get(p.id) ?? []}
+                      begin={begin}
+                      finish={finish}
+                      move={move}
+                      dragging={p.id === dragged?.id}
+                    />
+                  ))
+                ) : (
+                  <div className="pl-blank">
+                    {valid ? "Soltar aquí" : "Sin piezas"}
+                  </div>
+                )}
+              </section>
+            );
+          })}
         </div>
       ) : (
         <Empty>

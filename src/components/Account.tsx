@@ -92,7 +92,7 @@ export function Account() {
       <div className="mg-line">
         <strong className="mg-account">{user.email}</strong>
         <span className="mg-tag mg-running">
-          {user.role === "supervisor" ? "Director Creativo" : "Administrador"}
+          {user.role === "supervisor" ? "Director" : "Admin"}
         </span>
       </div>
       <div className="mg-account-actions">
@@ -118,7 +118,7 @@ export function Account() {
           <PenLine /> Editar
         </button>
       </div>
-      <small>Solo el Director Creativo aprueba publicaciones.</small>
+      <small>Admin y Director pueden aprobar publicaciones.</small>
       {field && (
         <Modal title={titles[field]} close={close}>
           <form onSubmit={submit} className="stack mg-account-form">
@@ -156,7 +156,7 @@ export function Account() {
                     ? "Confirma el cambio en ambos correos."
                     : user.role === "supervisor"
                       ? "Con Resend activo, aquí recibirás avisos. Tu acceso no cambia."
-                      : "Tu acceso y los avisos del Director Creativo no cambian."}
+                      : "Tu acceso y los avisos del Director no cambian."}
                 </p>
                 <label>
                   {field === "email"

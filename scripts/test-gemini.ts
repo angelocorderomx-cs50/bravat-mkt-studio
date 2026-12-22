@@ -97,6 +97,26 @@ async function test() {
       }
     | undefined;
   let requested = "";
+  const revision = {
+    criterio: "Gancho claro",
+    mejora: "Abrí con una pregunta breve.",
+  };
+  const visual = {
+    composicion: "Ventana",
+    enfoque: "Dar prioridad a la captura",
+    adaptacion: "Usar el azul de la marca y su tipografía.",
+  };
+  const withReview = (schema: { properties: Record<string, unknown> }) => {
+    assert.ok(schema.properties.revision);
+    return typeof output === "object" && output !== null
+      ? { revision, ...(schema.properties.visual ? { visual } : {}), ...output }
+      : output;
+  };
+  const reference = {
+    mimeType: "image/jpeg" as const,
+    data: "cmVmZXJlbmNpYQ==",
+    note: "Me gusta la escala de la foto.",
+  };
   const original = globalThis.fetch;
   const env = { ...process.env };
   Date.now = () => clock;
@@ -146,14 +166,24 @@ async function test() {
       assert.equal(body.generation_config.max_output_tokens, 4096);
       assert.equal(body.contents, undefined);
       assert.equal(body.tools, undefined);
-      assert.equal(JSON.parse(body.input).guia, expectedBrand.brand_md);
+      if (Array.isArray(body.input)) {
+        assert.equal(
+          JSON.parse(body.input[0].text).guia,
+          expectedBrand.brand_md,
+        );
+        assert.deepEqual(body.input[1], {
+          type: "image",
+          mime_type: "image/jpeg",
+          data: reference.data,
+        });
+      } else assert.equal(JSON.parse(body.input).guia, expectedBrand.brand_md);
       assert.match(
         body.system_instruction,
         expectedBrand.slug === "bravat"
           ? /única fuente permitida para precios/
           : /captación de propietarios/,
       );
-      const text = JSON.stringify(output);
+      const text = JSON.stringify(withReview(body.response_format.schema));
       return Response.json({
         model: body.model,
         status: interactionStatus,
@@ -199,7 +229,13 @@ async function test() {
               { thought: true, text: "Ignorar razonamiento interno" },
               {
                 text:
-                  typeof output === "string" ? output : JSON.stringify(output),
+                  typeof output === "string"
+                    ? output
+                    : JSON.stringify(
+                        withReview(
+                          request!.generationConfig.responseJsonSchema,
+                        ),
+                      ),
               },
             ],
           },
@@ -241,6 +277,7 @@ async function test() {
       { date },
     );
     assert.deepEqual(result.output, { ideas });
+    assert.deepEqual(result.revision, revision);
     assert.match(requested, /gemini-3\.5-flash-lite:/);
     assert.equal(result.model, "gemini-3.5-flash-lite");
     assert.equal(result.tokens_input, 1000);
@@ -284,6 +321,26 @@ async function test() {
       { date, ideas },
     );
     assert.match(requested, /gemini-3\.6-flash:/);
+    const directed = await generateStage(agent("director"), brand, {
+      date,
+      ideas,
+      references: [reference],
+    });
+    assert.deepEqual(directed.visual, visual);
+    assert.deepEqual(request.contents[0].parts[1], {
+      inlineData: { mimeType: "image/jpeg", data: reference.data },
+    });
+    assert.equal(
+      JSON.parse(request.contents[0].parts[0].text).referencias_visuales[0]
+        .nota,
+      reference.note,
+    );
+    assert.ok(!JSON.stringify(directed).includes(reference.data));
+    output = { ...direction, revision: { criterio: "", mejora: "" } };
+    await assert.rejects(
+      generateStage(agent("director"), brand, { date, ideas }),
+      GeminiOutputError,
+    );
     output = { ...direction, idea_index: ideas.length };
     await assert.rejects(
       generateStage(agent("director"), brand, { date, ideas }),
@@ -326,6 +383,11 @@ async function test() {
       date,
       piece: { ...piece, channels: ["facebook"] },
     });
+    output = { ...copy, hooks_ab: { a: "Pregunta", b: "¡Pregunta!" } };
+    await assert.rejects(
+      generateStage(agent("copy"), brand, { date, piece }),
+      /repiten/,
+    );
     output = { ...copy, status: "approved" };
     await assert.rejects(
       generateStage(agent("copy"), brand, { date, piece }),
@@ -402,6 +464,13 @@ async function test() {
       output,
     );
     assert.equal(interacted, 9);
+    output = { design_notes: "Usa contraste y conserva el logo." };
+    const designed = await generateStage(agent("designer"), corca, {
+      date,
+      references: [reference],
+    });
+    assert.deepEqual(designed.visual, visual);
+    output = { script: "Qué revisar antes de poner tu propiedad en venta." };
     const hydrogenName = "gemini-4-hydrogen";
     const flashName = "gemini-3.5-flash-lite";
     const generate = (deadline?: number) =>

@@ -2,7 +2,12 @@ import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import sharp from "sharp";
 import { z } from "zod";
-import { bufferAccount, bufferChannels, createBufferPost } from "../buffer";
+import {
+  bufferAccount,
+  bufferChannels,
+  createBufferPost,
+  bufferPostStates,
+} from "../buffer";
 import { postText } from "../postText";
 import { slideTexts } from "../slideText";
 import { channels } from "../studio";
@@ -171,7 +176,7 @@ async function readJPEG(
   }
 }
 
-// Solo el Director Creativo puede preparar imágenes privadas para la versión que está viendo.
+// Admin y Director solo preparan imágenes para la versión vigente.
 export async function stageBufferArt(request: Request) {
   const params = new URL(request.url).searchParams;
   const parsed = z
@@ -191,7 +196,7 @@ export async function stageBufferArt(request: Request) {
     .eq("brands.slug", "bravat")
     .eq("brands.active", true)
     .eq("id", asset)
-    .eq("status", "pending_approval")
+    .in("status", ["pending_approval", "approved"])
     .eq("is_sample", false)
     .eq("updated_at", version)
     .maybeSingle();
@@ -199,6 +204,8 @@ export async function stageBufferArt(request: Request) {
     error ||
     !data ||
     data.brands?.slug !== "bravat" ||
+    data.buffer_selected_channels?.length ||
+    Object.keys(data.buffer_post_ids ?? {}).length ||
     !data.channels.includes(channel)
   )
     throw new ApiError(
@@ -226,7 +233,9 @@ export function checkProgram(brand: Brand, piece: Piece, action: Review) {
     !action.channels?.length ||
     action.channels.some((c) => !piece.channels.includes(c)) ||
     piece.is_sample ||
-    piece.status !== "pending_approval" ||
+    piece.status !==
+      (action.already_approved ? "approved" : "pending_approval") ||
+    piece.buffer_selected_channels?.length ||
     Object.keys(piece.buffer_post_ids ?? {}).length
   )
     throw new ApiError(
@@ -302,6 +311,8 @@ export async function scheduleApproved(
     action.action !== "approved" ||
     piece.id !== action.piece_id ||
     piece.status !== "approved" ||
+    piece.buffer_selected_channels?.length ||
+    Object.keys(piece.buffer_post_ids ?? {}).length ||
     brand.slug !== "bravat" ||
     !brand.active ||
     brand.id !== piece.brand_id ||
@@ -313,6 +324,7 @@ export async function scheduleApproved(
   const ids: NonNullable<Piece["buffer_post_ids"]> = {};
   const due: NonNullable<Piece["buffer_due_at"]> = {};
   const warnings: string[] = [];
+  const sentChannels = new Set<Channel>();
   const uncertain =
     "Pieza aprobada. Verifica la cola de Buffer y el historial antes de publicar manualmente para evitar duplicados.";
   const saved = await db
@@ -321,6 +333,7 @@ export async function scheduleApproved(
     .eq("id", piece.id)
     .eq("status", "approved")
     .eq("updated_at", piece.updated_at)
+    .eq("buffer_selected_channels", "{}")
     .select("id")
     .maybeSingle();
   if (saved.error || !saved.data)
@@ -380,11 +393,16 @@ export async function scheduleApproved(
         channel: c,
         text: postText(piece, c),
         scheduledFor: date,
+        publishNow: action.publish_now,
         images,
         video: piece.video_url ?? undefined,
       });
       ids[c] = result.id;
-      due[c] = result.dueAt ?? date;
+      due[c] =
+        result.dueAt ??
+        date ??
+        (action.publish_now ? new Date().toISOString() : null);
+      if (result.status === "sent") sentChannels.add(c);
     } catch (e) {
       problem =
         e instanceof ApiError
@@ -399,9 +417,20 @@ export async function scheduleApproved(
         duration_ms: Date.now() - start,
         error_message: problem ? channels[c] + " · " + problem : null,
         output_preview:
-          channels[c] + (problem ? " · " + problem : " · Programada en Buffer"),
+          channels[c] +
+          (problem
+            ? " · " + problem
+            : sentChannels.has(c)
+              ? " · Publicada"
+              : action.publish_now
+                ? " · Envío solicitado a Buffer"
+                : " · Programada en Buffer"),
         output: { channel: c, post_id: ids[c], due_at: due[c] },
-        output_stage: problem ? "approved" : "scheduled",
+        output_stage: problem
+          ? "approved"
+          : sentChannels.has(c)
+            ? "published"
+            : "scheduled",
       })
       .eq("id", run.data.id);
     if (ids[c]) {
@@ -423,7 +452,7 @@ export async function scheduleApproved(
       ok: true as const,
       warning: [
         "Pieza aprobada.",
-        sent.length ? "Ya programada en " + sent.join(", ") + "." : "",
+        sent.length ? "Enviada a Buffer en " + sent.join(", ") + "." : "",
         ...warnings,
         "Revisa la cola antes de usar «Copiar copy del canal».",
       ]
@@ -434,27 +463,113 @@ export async function scheduleApproved(
   const first = Object.values(due)
     .filter((d): d is string => Boolean(d))
     .sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+  const published = chosen.length > 0 && sentChannels.size === chosen.length;
   const final = await db
     .from("content_pieces")
-    .update({ status: "scheduled", scheduled_for: date ?? first ?? null })
+    .update({
+      status: published ? "published" : "scheduled",
+      scheduled_for: date ?? first ?? null,
+      ...(published ? { published_at: new Date().toISOString() } : {}),
+    })
     .eq("id", piece.id)
     .eq("status", "approved")
     .select("id")
     .maybeSingle();
   if (final.error || !final.data)
     return { ok: true as const, warning: uncertain };
-  const event = await db
-    .from("approval_events")
-    .insert({
-      piece_id: piece.id,
-      reviewer_id: userId,
-      action: "scheduled",
-      comment: "Buffer · " + chosen.map((c) => channels[c]).join(", "),
-    });
+  const event = await db.from("approval_events").insert({
+    piece_id: piece.id,
+    reviewer_id: userId,
+    action: "scheduled",
+    comment:
+      (published
+        ? "Publicada"
+        : action.publish_now
+          ? "Publicación solicitada"
+          : "Programada") +
+      " en Buffer · " +
+      chosen.map((c) => channels[c]).join(", "),
+  });
   return {
     ok: true as const,
     warning: event.error
       ? "Programada en Buffer. El detalle está en Agentes."
       : undefined,
   };
+}
+
+// Reconciliar un envío nunca vuelve a llamar a createPost. No se confunde
+// la aceptación de la tarea por Buffer con la publicación en la red.
+export async function reconcileBuffer(pieces: Piece[], bravatId: string) {
+  if (!configured() || !bravatId) return;
+  const rows = pieces.filter(
+    (p) =>
+      p.brand_id === bravatId &&
+      p.status === "scheduled" &&
+      !p.is_sample &&
+      p.buffer_selected_channels?.length &&
+      p.buffer_selected_channels.every((c) => p.buffer_post_ids?.[c]) &&
+      (!p.scheduled_for || Date.parse(p.scheduled_for) <= Date.now()),
+  );
+  if (!rows.length) return;
+  const results = await bufferPostStates(
+    rows.flatMap((p) => Object.values(p.buffer_post_ids ?? {})),
+  );
+  const db = serviceDatabase();
+  for (const p of rows) {
+    const selected = p.buffer_selected_channels!;
+    const status = (c: Channel) => results.get(p.buffer_post_ids![c]!);
+    const allSent = selected.every((c) => status(c) === "sent");
+    const failed = selected.filter((c) => status(c) === "failed");
+    if (!allSent && !failed.length) continue;
+    const stamp = new Date().toISOString();
+    const { data, error } = await db
+      .from("content_pieces")
+      .update(
+        allSent
+          ? { status: "published", published_at: stamp }
+          : { status: "approved" },
+      )
+      .eq("id", p.id)
+      .eq("brand_id", bravatId)
+      .eq("updated_at", p.updated_at)
+      .eq("status", "scheduled")
+      .select("id")
+      .maybeSingle();
+    if (error || !data) continue;
+    const msg = allSent
+      ? "Publicación confirmada en Buffer"
+      : "Buffer no publicó en " +
+        failed.map((c) => channels[c]).join(", ") +
+        ". Revisa el envío.";
+    await db
+      .from("agent_runs")
+      .insert({
+        brand_id: bravatId,
+        piece_id: p.id,
+        agent_key: "smm",
+        status: allSent ? "succeeded" : "failed",
+        input_status: "scheduled",
+        output_stage: allSent ? "published" : "approved",
+        model_used: "Buffer GraphQL",
+        output_preview: msg,
+        error_message: allSent ? null : msg,
+      });
+  }
+}
+
+export async function reconcileDaily() {
+  if (!configured()) return;
+  const db = serviceDatabase();
+  const { data, error } = await db
+    .from("content_pieces")
+    .select("*,brands!inner(slug)")
+    .eq("brands.slug", "bravat")
+    .eq("status", "scheduled")
+    .eq("is_sample", false)
+    .or("scheduled_for.is.null,scheduled_for.lte." + new Date().toISOString())
+    .order("updated_at")
+    .limit(60);
+  if (error) throw new Error("No se pudieron consultar los envíos de Bravat.");
+  if (data?.length) await reconcileBuffer(data as Piece[], data[0].brand_id);
 }

@@ -1,7 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { CalendarCheck, Check, Clipboard, LoaderCircle } from "lucide-react";
+import {
+  CalendarCheck,
+  Check,
+  Clipboard,
+  LoaderCircle,
+  Send,
+} from "lucide-react";
 import { channels, dateLabel, instant, link } from "../lib/studio";
 import { postText } from "../lib/postText";
 import type { BufferConnection, Channel, Piece } from "../lib/types";
@@ -63,28 +69,38 @@ async function upload(
   return result.id as string;
 }
 
+type Mode = "now" | "date";
 type Props = {
   piece: Piece;
   source: (channel: Channel) => string | undefined;
   close: () => void;
-  approveOnly: () => void;
+  artReady: boolean;
+  initialMode: Mode;
 };
 
-export function ScheduleOptions({ piece, source, close, approveOnly }: Props) {
+export function ScheduleOptions({
+  piece,
+  source,
+  close,
+  initialMode,
+  artReady,
+}: Props) {
   const { brand, user, demo, busy, act } = useStudio();
+  const approved = piece.status === "approved";
   const permitted =
     brand.slug === "bravat" &&
     brand.id === piece.brand_id &&
     brand.active &&
     (piece.format !== "reel_video" || !!link(piece.video_url)) &&
     !Object.keys(piece.buffer_post_ids ?? {}).length &&
-    user.role === "supervisor" &&
+    !piece.buffer_selected_channels?.length &&
+    (user.role === "admin" || user.role === "supervisor") &&
     !demo &&
     !piece.is_sample &&
-    piece.status === "pending_approval";
-  const available = piece.channels.filter((c) => !piece.buffer_post_ids?.[c]);
+    (approved || piece.status === "pending_approval");
+  const [mode, setMode] = useState<Mode>(initialMode);
   const [preview, setPreview] = useState<Channel | null>(null);
-  const [selected, choose] = useState<Channel[]>(available);
+  const [selected, choose] = useState<Channel[] | null>(null);
   const [lookup, setLookup] = useState<Lookup | null>(null);
   const [date, setDate] = useState("");
   const [note, setNote] = useState("");
@@ -109,7 +125,9 @@ export function ScheduleOptions({ piece, source, close, approveOnly }: Props) {
         if (!controller.signal.aborted) setLookup(data);
       } catch {
         if (!controller.signal.aborted)
-          setProblem("Buffer no responde. Reintenta o aprueba sin programar.");
+          setProblem(
+            "No pudimos verificar las cuentas de Buffer. Intenta de nuevo.",
+          );
       }
     }
     void read();
@@ -124,30 +142,29 @@ export function ScheduleOptions({ piece, source, close, approveOnly }: Props) {
   const disabled = waiting || uncertain;
   const targets: PerChannel<string> = {};
   const rows = lookup
-    ? available.map((c) => {
-        const destination = manualReason(piece, c, lookup);
-        if (selected.includes(c) && typeof destination !== "string")
-          targets[c] = destination.channel_id;
-        return { c, destination };
-      })
+    ? piece.channels.map((c) => ({
+        c,
+        destination: manualReason(piece, c, lookup),
+      }))
     : [];
-  const count = Object.keys(targets).length;
-  const manual = selected.length - count;
-  const needsVideoCheck = !!piece.video_url;
+  const chosen = rows.flatMap(({ c, destination }) => {
+    if (typeof destination === "string" || (selected && !selected.includes(c)))
+      return [];
+    targets[c] = destination.channel_id;
+    return [c];
+  });
+  const count = chosen.length;
+  const connected = rows.some(
+    ({ destination }) => typeof destination !== "string",
+  );
+  const ready = !disabled && artReady && (!piece.video_url || checked);
 
-  async function submitApproval() {
-    if (
-      !permitted ||
-      !lookup ||
-      disabled ||
-      lock.current ||
-      !selected.length ||
-      (needsVideoCheck && !checked)
-    )
+  async function submitApproval(program: boolean) {
+    if (!permitted || !ready || lock.current || (program ? !count : approved))
       return;
-    const scheduled = date && count ? instant(date) : null;
-    if (date && count && (!scheduled || expired(scheduled))) {
-      setProblem("Elige una hora futura de Tijuana o deja la fecha vacía.");
+    const scheduled = program && mode === "date" ? instant(date) : null;
+    if (program && mode === "date" && (!scheduled || expired(scheduled))) {
+      setProblem("Elige una hora futura de Tijuana.");
       return;
     }
     lock.current = true;
@@ -158,8 +175,7 @@ export function ScheduleOptions({ piece, source, close, approveOnly }: Props) {
     let submitted = false;
     let preparing = "";
     try {
-      for (const c of selected) {
-        if (!targets[c] || piece.video_url) continue;
+      for (const c of program && !piece.video_url ? chosen : []) {
         preparing = channels[c];
         setProgress("Preparando imágenes de " + preparing + "…");
         const images = await renderSlides(piece, brand, c, source(c));
@@ -181,9 +197,7 @@ export function ScheduleOptions({ piece, source, close, approveOnly }: Props) {
         return;
       }
       submitted = true;
-      setProgress(
-        count ? "Confirmando la programación…" : "Guardando la aprobación…",
-      );
+      setProgress(program ? "Enviando a Buffer…" : "Guardando la aprobación…");
       const saved = await act(
         {
           type: "review",
@@ -191,17 +205,26 @@ export function ScheduleOptions({ piece, source, close, approveOnly }: Props) {
           expected_updated_at: piece.updated_at,
           action: "approved",
           comment: note.trim(),
-          program: true,
-          channels: selected,
-          scheduled_for: scheduled,
-          buffer_targets: targets,
-          buffer_assets: assets,
+          ...(program
+            ? {
+                program: true,
+                channels: chosen,
+                scheduled_for: scheduled,
+                buffer_targets: targets,
+                buffer_assets: assets,
+                ...(mode === "now" ? { publish_now: true } : {}),
+                ...(approved ? { already_approved: true } : {}),
+              }
+            : {}),
           ...(piece.video_url ? { video_logo_confirmed: checked } : {}),
         },
-        count
-          ? "Programación guardada en Buffer."
-          : "Aprobada para publicación manual.",
+        !program
+          ? "Aprobada sin programar."
+          : mode === "now"
+            ? "Envío solicitado a Buffer."
+            : "Programación guardada en Buffer.",
       );
+      if (saved && approved) close();
       if (!saved && !controller.signal.aborted) setUncertain(true);
     } catch {
       if (!controller.signal.aborted) {
@@ -210,7 +233,7 @@ export function ScheduleOptions({ piece, source, close, approveOnly }: Props) {
           setProblem(
             "Falló la preparación de " +
               preparing +
-              ". Reintenta o aprueba sin programar.",
+              ". Revisa la vista previa e intenta de nuevo.",
           );
       }
     } finally {
@@ -221,7 +244,8 @@ export function ScheduleOptions({ piece, source, close, approveOnly }: Props) {
 
   return (
     <Modal
-      title="Aprobar y programar"
+      title="Confirmar canales"
+      locked={waiting}
       close={() => {
         if (!lock.current) close();
       }}
@@ -234,7 +258,7 @@ export function ScheduleOptions({ piece, source, close, approveOnly }: Props) {
             aria-label="Consultando cuentas"
             className={styles.skeleton}
           >
-            {available.map((c) => (
+            {piece.channels.map((c) => (
               <span key={c} />
             ))}
           </div>
@@ -245,15 +269,19 @@ export function ScheduleOptions({ piece, source, close, approveOnly }: Props) {
               <legend>Canales de Bravat</legend>
               {rows.map(({ c, destination }) => (
                 <div key={c} className={styles.destination}>
-                  <label className={styles.row}>
+                  <label
+                    className={styles.row}
+                    data-manual={typeof destination === "string" || undefined}
+                  >
                     <input
                       type="checkbox"
-                      checked={selected.includes(c)}
+                      checked={chosen.includes(c)}
+                      disabled={typeof destination === "string"}
                       onChange={(e) =>
                         choose(
                           e.target.checked
-                            ? [...selected, c]
-                            : selected.filter((x) => x !== c),
+                            ? [...chosen, c]
+                            : chosen.filter((x) => x !== c),
                         )
                       }
                     />
@@ -308,68 +336,96 @@ export function ScheduleOptions({ piece, source, close, approveOnly }: Props) {
                 </div>
               ))}
             </fieldset>
-            {!available.length ? (
-              <p>Envíos registrados. Consulta las fechas en Buffer.</p>
-            ) : !selected.length ? (
-              <p>Selecciona al menos un canal.</p>
-            ) : (
+            {connected ? (
               <>
-                {count > 0 && (
+                <div
+                  className={styles.mode}
+                  role="group"
+                  aria-label="Momento de publicación"
+                >
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    aria-pressed={mode === "now"}
+                    onClick={() => {
+                      setMode("now");
+                      setProblem("");
+                    }}
+                  >
+                    <Send size={16} /> Ahora
+                  </button>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    aria-pressed={mode === "date"}
+                    onClick={() => {
+                      setMode("date");
+                      setProblem("");
+                    }}
+                  >
+                    <CalendarCheck size={16} /> Elegir fecha
+                  </button>
+                </div>
+                {mode === "date" && (
                   <label>
-                    Fecha y hora · Tijuana
+                    Fecha y hora de Tijuana
                     <input
                       type="datetime-local"
                       disabled={disabled}
+                      required
                       value={date}
-                      onChange={(e) => setDate(e.target.value)}
+                      onChange={(e) => {
+                        setDate(e.target.value);
+                        setProblem("");
+                      }}
                     />
-                    <small>
-                      Sin fecha, se usará el próximo espacio de cada cuenta.
-                    </small>
                   </label>
                 )}
-                <div className={styles.note}>
-                  {count > 0 && (
-                    <p>
-                      Al confirmar, Buffer recibirá{" "}
-                      {count === 1
-                        ? "una publicación"
-                        : count + " publicaciones"}{" "}
-                      para {date ? "la fecha elegida" : "su cola"}.
-                    </p>
-                  )}
-                  {manual > 0 && (
-                    <p>
-                      {count
-                        ? "Los canales manuales quedan fuera de Buffer."
-                        : "Aprobación manual sin envío a Buffer."}
-                    </p>
-                  )}
-                </div>
+                <p className={styles.note} role="status">
+                  {!count
+                    ? "Selecciona al menos un canal para enviar a Buffer."
+                    : (mode === "now"
+                        ? "Al confirmar, Buffer publicará en "
+                        : "Al confirmar, Buffer programará en ") +
+                      (count === 1 ? "1 canal." : count + " canales.")}
+                </p>
               </>
+            ) : (
+              <p className={styles.note}>
+                Sin canales activos. Puedes copiar el texto para publicar
+                manualmente.
+              </p>
             )}
-            {needsVideoCheck && (
-              <label className={styles.verify}>
-                <input
-                  type="checkbox"
-                  disabled={disabled}
-                  checked={checked}
-                  onChange={(e) => check(e.target.checked)}
-                />
-                Confirmo el logo de Bravat en todas las escenas.
-              </label>
-            )}
-            <label>
-              Nota opcional
-              <textarea
-                rows={2}
-                maxLength={5000}
-                value={note}
-                disabled={disabled}
-                onChange={(e) => setNote(e.target.value)}
-              />
-            </label>
           </>
+        )}
+        {piece.video_url && (
+          <label className={styles.verify}>
+            <input
+              type="checkbox"
+              disabled={disabled}
+              checked={checked}
+              onChange={(e) => check(e.target.checked)}
+            />
+            Confirmo el logo de Bravat en todas las escenas.
+          </label>
+        )}
+        {!artReady && (
+          <p role="status">
+            Verifica la vista previa y el logo antes de continuar.
+          </p>
+        )}
+        {!approved && (
+          <details className={styles.comment}>
+            <summary>Nota opcional</summary>
+            <textarea
+              aria-label="Nota de aprobación"
+              rows={2}
+              maxLength={5000}
+              value={note}
+              disabled={disabled}
+              onChange={(e) => setNote(e.target.value)}
+            />
+          </details>
         )}
         {problem && (
           <p role="alert" className="red">
@@ -378,7 +434,8 @@ export function ScheduleOptions({ piece, source, close, approveOnly }: Props) {
         )}
         {uncertain && (
           <p role="alert" className="red">
-            Envío sin confirmar. Revisa la cola de Buffer antes de reintentar.
+            Acción sin confirmar. Actualiza la pieza y revisa Buffer antes de
+            reintentar.
           </p>
         )}
         {progress && (
@@ -391,26 +448,35 @@ export function ScheduleOptions({ piece, source, close, approveOnly }: Props) {
           <button className="btn" onClick={close} disabled={waiting}>
             {uncertain ? "Cerrar" : "Cancelar"}
           </button>
-          {problem && !uncertain && (
+          {!approved && !uncertain && (
             <button
               type="button"
-              className="btn"
-              disabled={waiting}
-              onClick={approveOnly}
+              className={lookup && !connected ? "primary" : "btn"}
+              disabled={!ready}
+              onClick={() => void submitApproval(false)}
             >
               Solo aprobar
             </button>
           )}
-          {lookup && !uncertain && (
+          {connected && !uncertain && (
             <button
               className="primary"
-              disabled={
-                disabled || !selected.length || (needsVideoCheck && !checked)
-              }
-              onClick={submitApproval}
+              type="button"
+              disabled={!ready || !count || (mode === "date" && !date)}
+              onClick={() => void submitApproval(true)}
             >
-              <CalendarCheck size={17} />
-              {count ? "Confirmar y programar" : "Confirmar aprobación manual"}
+              {mode === "now" ? (
+                <Send size={17} />
+              ) : (
+                <CalendarCheck size={17} />
+              )}
+              {mode === "now"
+                ? approved
+                  ? "Publicar ahora"
+                  : "Aprobar y publicar"
+                : approved
+                  ? "Programar"
+                  : "Aprobar y programar"}
             </button>
           )}
         </div>
@@ -452,13 +518,16 @@ export function DeliveryStatus({
       {id ? (
         <>
           <strong className={styles.connected}>
-            {piece.status === "published" ? "Publicada" : "Programada"} en
-            Buffer
+            {piece.status === "published"
+              ? "Publicada en Buffer"
+              : due
+                ? "Programada en Buffer"
+                : "Enviada a Buffer"}
           </strong>
           <small>
             {due
               ? dateLabel(due, true, true) + " · Tijuana"
-              : "En la cola de Buffer"}{" "}
+              : "Sin fecha confirmada"}{" "}
             · ID {id}
           </small>
           <small>Evita duplicarla en este canal.</small>

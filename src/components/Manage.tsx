@@ -35,6 +35,8 @@ import { dateLabel, dollars, rate, roles } from "../lib/studio";
 import type { Agent, AgentKey, Run } from "../lib/types";
 import { Empty, Heading, Modal, useStudio } from "./ui";
 import { Account } from "./Account";
+import { Users } from "./Users";
+import { VisualReferences } from "./VisualReferences";
 import { editorialDay } from "../lib/editorial";
 import { logoUrl } from "../lib/logos";
 import logoStyles from "./LogoUpload.module.css";
@@ -188,7 +190,7 @@ function AgentEditor({ agent, close }: { agent: Agent; close: () => void }) {
         </label>
         {agent.key === "smm" && (
           <p className="notice">
-            Solo el Director Creativo aprueba la programación.
+            Admin y Director pueden aprobar la programación.
           </p>
         )}
         <div>
@@ -255,12 +257,24 @@ function RunDetails({ run, close }: { run: Run; close: () => void }) {
           ))}
         </dl>
         <div>
-          <h3>{run.error_message ? "Motivo del error" : "Resultado"}</h3>
-          <p className={"mg-detail " + (run.error_message ? "red" : "")}>
-            {run.error_message ||
-              run.output_preview ||
-              "Todavía no se recibe la respuesta."}
-          </p>
+          {run.error_message && (
+            <>
+              <h3>Motivo del error</h3>
+              <p className="mg-detail red">{run.error_message}</p>
+            </>
+          )}
+          {(run.output_preview || !run.error_message) && (
+            <>
+              <h3>
+                {/^Calidad /i.test(run.output_preview || "")
+                  ? "Evaluación y resultado"
+                  : "Resultado"}
+              </h3>
+              <p className="mg-detail">
+                {run.output_preview || "Todavía no se recibe la respuesta."}
+              </p>
+            </>
+          )}
         </div>
         {piece && (
           <button
@@ -515,6 +529,17 @@ function AgentList() {
                       <td>{roles[r.agent_key]}</td>
                       <td>
                         <Status run={r} />
+                        {/^Calidad \d{1,3}\/100\b/i.test(
+                          r.output_preview || "",
+                        ) && (
+                          <small>
+                            {
+                              r.output_preview.match(
+                                /^Calidad \d{1,3}\/100/i,
+                              )?.[0]
+                            }
+                          </small>
+                        )}
                       </td>
                       <td className="mg-model-cell" title={r.model_used}>
                         {r.model_used}
@@ -813,7 +838,7 @@ function BrandLogo() {
           <small>
             {demo
               ? "Logo de demostración."
-              : "El administrador puede actualizar el logo."}
+              : "Un Admin puede actualizar el logo."}
           </small>
         )}
         {(error || failed) && (
@@ -908,7 +933,7 @@ export function BrandPage() {
     }
   }
   return (
-    <form onSubmit={save}>
+    <>
       <Heading
         title="Guía de marca"
         sub={brand.name + " · Identidad y redacción"}
@@ -918,212 +943,224 @@ export function BrandPage() {
             Descartar
           </button>
         )}
-        <button className="primary" disabled={busy || !changed}>
+        <button
+          form="studio-brand-guide"
+          type="submit"
+          className="primary"
+          disabled={busy || !changed}
+        >
           <Save size={16} />
           Guardar cambios
         </button>
       </Heading>
       <BrandLogo />
-      {focus && (
-        <section className="card stack" style={{ marginBottom: 18 }}>
-          <div className="mg-line">
-            <h2>Enfoque de hoy · {focus.name}</h2>
-            <span className="mg-tag mg-succeeded">
-              {brand.approved_ctas.length} llamados a la acción
-            </span>
-          </div>
-          <p>{focus.advice}</p>
-          {brand.slug === "grupo-corca" && !focus.noListing && (
-            <small>Los datos de inmuebles requieren ficha oficial.</small>
-          )}
-        </section>
-      )}
-      <div className="mg-guide">
-        <section className="card stack">
-          <div className="mg-line">
-            <h2>Identidad y voz</h2>
-            <div className="mg-tabs">
-              {["Secciones", "Markdown", "Vista previa"].map((tab) => (
+      <div style={{ marginBottom: 18 }}>
+        <VisualReferences />
+      </div>
+      <form id="studio-brand-guide" onSubmit={save}>
+        {focus && (
+          <section className="card stack" style={{ marginBottom: 18 }}>
+            <div className="mg-line">
+              <h2>Enfoque de hoy · {focus.name}</h2>
+              <span className="mg-tag mg-succeeded">
+                {brand.approved_ctas.length} llamados a la acción
+              </span>
+            </div>
+            <p>{focus.advice}</p>
+            {brand.slug === "grupo-corca" && !focus.noListing && (
+              <small>Los datos de inmuebles requieren ficha oficial.</small>
+            )}
+          </section>
+        )}
+        <div className="mg-guide">
+          <section className="card stack">
+            <div className="mg-line">
+              <h2>Identidad y voz</h2>
+              <div className="mg-tabs">
+                {["Secciones", "Markdown", "Vista previa"].map((tab) => (
+                  <button
+                    type="button"
+                    key={tab}
+                    aria-pressed={view === tab}
+                    onClick={() => setView(tab)}
+                  >
+                    {tab}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {view === "Markdown" ? (
+              <label>
+                BRAND.md
+                <textarea
+                  rows={20}
+                  className="mg-text mg-markdown"
+                  maxLength={50000}
+                  value={md}
+                  onChange={(e) => setMd(e.target.value)}
+                />
+              </label>
+            ) : view === "Vista previa" ? (
+              <div className="mg-preview">
+                {blocks.map((b, i) => (
+                  <div key={i}>
+                    {b.level === "#" ? <h2>{b.title}</h2> : <h3>{b.title}</h3>}
+                    <p>{b.text}</p>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <>
+                {blocks.map((b, i) => (
+                  <div className="mg-block" key={i}>
+                    <div className="mg-field">
+                      {b.level ? (
+                        <input
+                          value={b.title}
+                          aria-label={"Título de sección " + (i + 1)}
+                          placeholder="Título de sección"
+                          onChange={(e) =>
+                            join(
+                              blocks.map((x, j) =>
+                                i === j ? { ...x, title: e.target.value } : x,
+                              ),
+                            )
+                          }
+                        />
+                      ) : (
+                        <h3>Introducción</h3>
+                      )}
+                      {blocks.length > 1 && (
+                        <button
+                          className="iconbtn"
+                          type="button"
+                          aria-label={"Quitar sección " + (b.title || i + 1)}
+                          onClick={() => join(blocks.filter((_, j) => j !== i))}
+                        >
+                          <X size={16} />
+                        </button>
+                      )}
+                    </div>
+                    <textarea
+                      className="mg-text"
+                      rows={Math.max(
+                        3,
+                        Math.min(10, Math.ceil(b.text.length / 65) + 1),
+                      )}
+                      aria-label={
+                        "Contenido de " + (b.title || "la sección " + (i + 1))
+                      }
+                      value={b.text}
+                      onChange={(e) =>
+                        join(
+                          blocks.map((x, j) =>
+                            i === j ? { ...x, text: e.target.value } : x,
+                          ),
+                        )
+                      }
+                    />
+                  </div>
+                ))}
                 <button
                   type="button"
-                  key={tab}
-                  aria-pressed={view === tab}
-                  onClick={() => setView(tab)}
+                  className="mg-link"
+                  onClick={() =>
+                    join([
+                      ...blocks,
+                      { level: "##", title: "Nueva sección", text: "" },
+                    ])
+                  }
                 >
-                  {tab}
+                  <Plus size={15} />
+                  Agregar sección
                 </button>
-              ))}
-            </div>
-          </div>
-          {view === "Markdown" ? (
-            <label>
-              BRAND.md
-              <textarea
-                rows={20}
-                className="mg-text mg-markdown"
-                maxLength={50000}
-                value={md}
-                onChange={(e) => setMd(e.target.value)}
-              />
-            </label>
-          ) : view === "Vista previa" ? (
-            <div className="mg-preview">
-              {blocks.map((b, i) => (
-                <div key={i}>
-                  {b.level === "#" ? <h2>{b.title}</h2> : <h3>{b.title}</h3>}
-                  <p>{b.text}</p>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <>
-              {blocks.map((b, i) => (
-                <div className="mg-block" key={i}>
-                  <div className="mg-field">
-                    {b.level ? (
-                      <input
-                        value={b.title}
-                        aria-label={"Título de sección " + (i + 1)}
-                        placeholder="Título de sección"
-                        onChange={(e) =>
-                          join(
-                            blocks.map((x, j) =>
-                              i === j ? { ...x, title: e.target.value } : x,
-                            ),
-                          )
-                        }
-                      />
-                    ) : (
-                      <h3>Introducción</h3>
-                    )}
-                    {blocks.length > 1 && (
-                      <button
-                        className="iconbtn"
-                        type="button"
-                        aria-label={"Quitar sección " + (b.title || i + 1)}
-                        onClick={() => join(blocks.filter((_, j) => j !== i))}
-                      >
-                        <X size={16} />
-                      </button>
-                    )}
-                  </div>
-                  <textarea
-                    className="mg-text"
-                    rows={Math.max(
-                      3,
-                      Math.min(10, Math.ceil(b.text.length / 65) + 1),
-                    )}
-                    aria-label={
-                      "Contenido de " + (b.title || "la sección " + (i + 1))
-                    }
-                    value={b.text}
-                    onChange={(e) =>
-                      join(
-                        blocks.map((x, j) =>
-                          i === j ? { ...x, text: e.target.value } : x,
-                        ),
-                      )
-                    }
-                  />
-                </div>
-              ))}
-              <button
-                type="button"
-                className="mg-link"
-                onClick={() =>
-                  join([
-                    ...blocks,
-                    { level: "##", title: "Nueva sección", text: "" },
-                  ])
-                }
-              >
-                <Plus size={15} />
-                Agregar sección
-              </button>
-            </>
-          )}
-        </section>
-        <div className="stack">
-          <section className="card stack">
-            <h2>Paleta de colores</h2>
-            <div className="mg-palette">
-              {palette.map((color, i) => (
-                <div key={i} className="mg-swatch">
-                  <input
-                    type="color"
-                    aria-label={"Elegir color " + (i + 1)}
-                    value={hex.test(color) ? color : "#ffffff"}
-                    onChange={(e) =>
-                      setPalette(
-                        palette.map((x, j) => (i === j ? e.target.value : x)),
-                      )
-                    }
-                  />
-                  <div className="mg-field">
+              </>
+            )}
+          </section>
+          <div className="stack">
+            <section className="card stack">
+              <h2>Paleta de colores</h2>
+              <div className="mg-palette">
+                {palette.map((color, i) => (
+                  <div key={i} className="mg-swatch">
                     <input
-                      aria-label={"Código de color " + (i + 1)}
-                      maxLength={7}
-                      value={color}
+                      type="color"
+                      aria-label={"Elegir color " + (i + 1)}
+                      value={hex.test(color) ? color : "#ffffff"}
                       onChange={(e) =>
                         setPalette(
                           palette.map((x, j) => (i === j ? e.target.value : x)),
                         )
                       }
                     />
-                    <button
-                      type="button"
-                      disabled={palette.length === 1}
-                      className="iconbtn"
-                      aria-label={"Eliminar color " + (i + 1)}
-                      onClick={() =>
-                        setPalette(palette.filter((_, j) => i !== j))
-                      }
-                    >
-                      <X size={13} />
-                    </button>
+                    <div className="mg-field">
+                      <input
+                        aria-label={"Código de color " + (i + 1)}
+                        maxLength={7}
+                        value={color}
+                        onChange={(e) =>
+                          setPalette(
+                            palette.map((x, j) =>
+                              i === j ? e.target.value : x,
+                            ),
+                          )
+                        }
+                      />
+                      <button
+                        type="button"
+                        disabled={palette.length === 1}
+                        className="iconbtn"
+                        aria-label={"Eliminar color " + (i + 1)}
+                        onClick={() =>
+                          setPalette(palette.filter((_, j) => i !== j))
+                        }
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
-            <button
-              type="button"
-              className="mg-link"
-              disabled={palette.length >= 50}
-              onClick={() => setPalette([...palette, "#3089ba"])}
-            >
-              <Plus size={15} />
-              Agregar color
+                ))}
+              </div>
+              <button
+                type="button"
+                className="mg-link"
+                disabled={palette.length >= 50}
+                onClick={() => setPalette([...palette, "#3089ba"])}
+              >
+                <Plus size={15} />
+                Agregar color
+              </button>
+            </section>
+            <section className="card stack">
+              <h2>Reglas de redacción</h2>
+              <ListEditor
+                label="Palabras prohibidas"
+                items={words}
+                setItems={setWords}
+                placeholder="Palabra o frase"
+                max={200}
+              />
+              <ListEditor
+                label="Llamados a la acción aprobados"
+                items={ctas}
+                setItems={setCtas}
+                placeholder="Llamado a la acción"
+                max={500}
+              />
+            </section>
+          </div>
+        </div>
+        {changed && (
+          <div className="mg-save">
+            <small>Cambios sin guardar en {brand.name}</small>
+            <button className="primary" disabled={busy}>
+              <Save size={16} />
+              Guardar cambios
             </button>
-          </section>
-          <section className="card stack">
-            <h2>Reglas de redacción</h2>
-            <ListEditor
-              label="Palabras prohibidas"
-              items={words}
-              setItems={setWords}
-              placeholder="Palabra o frase"
-              max={200}
-            />
-            <ListEditor
-              label="Llamados a la acción aprobados"
-              items={ctas}
-              setItems={setCtas}
-              placeholder="Llamado a la acción"
-              max={500}
-            />
-          </section>
-        </div>
-      </div>
-      {changed && (
-        <div className="mg-save">
-          <small>Cambios sin guardar en {brand.name}</small>
-          <button className="primary" disabled={busy}>
-            <Save size={16} />
-            Guardar cambios
-          </button>
-        </div>
-      )}
-    </form>
+          </div>
+        )}
+      </form>
+    </>
   );
 }
 
@@ -1164,7 +1201,7 @@ function TestEmail() {
         <h2>Avisos de revisión</h2>
         <Mail size={20} />
       </div>
-      <p>El Director Creativo recibe las piezas por correo.</p>
+      <p>Avisa por correo cuando hay piezas por aprobar.</p>
       <small>
         Las pruebas se envían a <code>REVIEWER_EMAIL</code>.
       </small>
@@ -1268,8 +1305,8 @@ export function Settings() {
     {
       icon: Mail,
       name: "Resend",
-      text: "Correos con las piezas pendientes de revisión.",
-      value: connections.emailReady ? "Configurado" : "",
+      text: "Invitaciones y avisos de revisión.",
+      value: connections.resend && connections.emailReady ? "Configurado" : "",
       pending: connections.resend ? "Faltan datos" : "Modo demo",
     },
   ];
@@ -1283,6 +1320,7 @@ export function Settings() {
           </button>
         )}
       </Heading>
+      {(user.role === "admin" || demo) && <Users />}
       <BufferSettings />
       <div className="mg-settings">
         <div className="stack">
@@ -1311,12 +1349,10 @@ export function Settings() {
               <div className="mg-line">
                 <strong className="mg-account">{user.email}</strong>
                 <span className="mg-tag mg-running">
-                  {user.role === "supervisor"
-                    ? "Director Creativo"
-                    : "Administrador"}
+                  {user.role === "supervisor" ? "Director" : "Admin"}
                 </span>
               </div>
-              <p>Solo el Director Creativo aprueba publicaciones.</p>
+              <p>Director y Admin pueden aprobar publicaciones.</p>
             </section>
           )}
         </div>

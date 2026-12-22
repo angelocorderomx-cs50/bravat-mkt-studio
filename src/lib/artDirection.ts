@@ -24,7 +24,40 @@ const photos = [
 ];
 
 const keys = Object.keys(screens) as (keyof typeof screens)[];
+export const compositions = ["Editorial", "Ventana", "Contraste"] as const;
+export type Composition = (typeof compositions)[number];
+
+// El archivo de referencia nunca se dibuja. Solo se permite un color de
+// la paleta de la marca, elegido por cercanía al acento observado.
+export function brandAccent(
+  brand: Pick<Brand, "slug"> & Partial<Pick<Brand, "palette">>,
+  target?: string,
+) {
+  const valid = (s: string) => /^#[0-9a-f]{6}$/i.test(s);
+  const rgb = (s: string) =>
+    [1, 3, 5].map((start) => parseInt(s.slice(start, start + 2), 16));
+  const candidates = brand.palette?.filter(valid) ?? [];
+  const colors = candidates.filter((s) => {
+    const [r, g, b] = rgb(s);
+    return (
+      Math.max(r, g, b) - Math.min(r, g, b) >= 28 &&
+      r * 0.21 + g * 0.72 + b * 0.07 < 175
+    );
+  });
+  const fallback =
+    colors[0] ??
+    candidates[0] ??
+    (brand.slug === "grupo-corca" ? "#1a7a67" : "#3089ba");
+  if (!target || !valid(target) || colors.length < 2) return fallback;
+  const ref = rgb(target);
+  const distance = (value: string) =>
+    rgb(value).reduce((sum, n, i) => sum + (n - ref[i]) ** 2, 0);
+  return colors.sort((a, b) => distance(a) - distance(b))[0];
+}
 export type Scene = {
+  composition: Composition;
+  accent: string;
+  planned: boolean;
   index: number;
   count: number;
   text: string;
@@ -70,8 +103,9 @@ function chooseVisual(
 }
 
 export function directArt(
-  piece: Pick<Piece, "format" | "script" | "title" | "cta" | "brand_id">,
-  brand: Pick<Brand, "id" | "slug">,
+  piece: Pick<Piece, "format" | "script" | "title" | "cta" | "brand_id"> &
+    Partial<Pick<Piece, "brief">>,
+  brand: Pick<Brand, "id" | "slug"> & Partial<Pick<Brand, "palette">>,
   source?: string,
 ): Scene[] {
   if (
@@ -80,6 +114,10 @@ export function directArt(
   )
     return [];
   const corca = brand.slug === "grupo-corca";
+  const composition =
+    compositions.find((mode) => mode === piece.brief?.["Composición"]) ??
+    "Editorial";
+  const accent = brandAccent(brand, piece.brief?.["Acento"]);
   const topics = corca ? photos : keys.map((name) => screens[name]);
   const used: number[] = [];
   const lines = slideTexts(piece);
@@ -99,6 +137,9 @@ export function directArt(
     const selection = chooseVisual(topics, text, piece.title, used, index);
     used.push(selection);
     return {
+      composition,
+      accent,
+      planned: !!piece.brief?.["Composición"],
       index,
       count,
       text,
@@ -522,9 +563,115 @@ function screen(c: Pen, img: Image, scene: Scene, area: Rect) {
   }
   frameImage(c, img, fit(img, area));
 }
+// Las tres composiciones comparten la misma zona segura, el logo y el
+// texto íntegro. La elección queda en el brief que también usa la descarga.
+function feature(c: Pen, img: Image, logo: Image, scene: Scene, r: Rect) {
+  const contrast = scene.composition === "Contraste";
+  const { width, height } = c.canvas;
+  c.fillStyle = "#f8fbfd";
+  c.fillRect(0, 0, width, height);
+  const body = { ...r, y: r.y + 126, h: r.h - 126 };
+  const top = contrast
+    ? scene.chapter === "inside" && scene.index % 2 === 1
+    : scene.chapter !== "inside" || scene.index % 2 === 0;
+  const side =
+    contrast &&
+    height !== 1920 &&
+    img.naturalWidth / img.naturalHeight < 1.28 &&
+    scene.text.length <= 155;
+  const gap = 56;
+  const imageH = Math.round(
+    body.h * (scene.text.length > 140 ? 0.4 : contrast ? 0.48 : 0.51),
+  );
+  const picture = side
+    ? { ...body, w: body.w * 0.42, x: top ? body.x : body.x + body.w * 0.58 }
+    : { ...body, h: imageH, y: top ? body.y : body.y + body.h - imageH };
+  const field = side
+    ? { ...body, w: body.w * 0.51, x: top ? body.x + body.w * 0.49 : body.x }
+    : {
+        ...body,
+        h: body.h - imageH - gap,
+        y: top ? body.y + imageH + gap : body.y,
+      };
+  const accent = scene.accent;
+  if (contrast) {
+    // Una banda que rebasa el margen de la imagen crea profundidad y
+    // conserva suficiente espacio libre alrededor del texto.
+    const band = side
+      ? {
+          x: top ? -130 : picture.x + picture.w * 0.22,
+          y: picture.y - 28,
+          w: picture.w + 150,
+          h: picture.h + 120,
+        }
+      : {
+          x: scene.index % 2 ? -100 : picture.x + 36,
+          y: picture.y - 15,
+          w: width + 10,
+          h: picture.h + 30,
+        };
+    panel(c, band, 64, accent);
+    c.save();
+    rounded(c, band, 64);
+    c.clip();
+    c.strokeStyle = "rgba(255,255,255,.25)";
+    c.lineWidth = 2;
+    for (let radius = 100; radius < 820; radius += 72) {
+      c.beginPath();
+      c.arc(
+        band.x + band.w * 0.82,
+        band.y + band.h * 0.34,
+        radius,
+        0,
+        Math.PI * 2,
+      );
+      c.stroke();
+    }
+    c.restore();
+  } else {
+    panel(
+      c,
+      {
+        x: picture.x - 28,
+        y: picture.y - 22,
+        w: picture.w + 56,
+        h: picture.h + 44,
+      },
+      48,
+      accent + "18",
+    );
+    panel(c, { x: r.x, y: r.y + 101, w: r.w, h: 2 }, 1, accent + "45");
+    panel(
+      c,
+      {
+        x: r.x,
+        y: r.y + 98,
+        w: scene.count === 1 ? 114 : (r.w * (scene.index + 1)) / scene.count,
+        h: 8,
+      },
+      4,
+      accent,
+    );
+  }
+  masthead(c, logo, scene, r, false);
+  const area = {
+    x: picture.x + 12,
+    y: picture.y + 21,
+    w: picture.w - 24,
+    h: picture.h - 42,
+  };
+  if (scene.photoIndex !== undefined) {
+    lift(c, area, 28);
+    photo(c, img, scene.photoIndex, area, 28);
+    illustration(c, area.x + 15, area.y + area.h - 63);
+  } else screen(c, img, scene, area);
+  copy(c, scene, field, side ? 74 : scene.chapter === "cover" ? 98 : 74);
+}
 function product(c: Pen, img: Image, logo: Image, scene: Scene, r: Rect) {
   sky(c, scene);
   masthead(c, logo, scene, r, false);
+  if (scene.planned)
+    panel(c, { x: r.x, y: r.y + 104, w: 92, h: 7 }, 3.5, scene.accent);
   const vertical = c.canvas.height === 1920;
   const inside = scene.chapter === "inside";
   const body = { ...r, y: r.y + 130, h: r.h - 130 };
@@ -565,7 +712,12 @@ function editorial(c: Pen, img: Image, logo: Image, scene: Scene, r: Rect) {
     masthead(c, logo, scene, r, true);
     illustration(c, r.x, y - 76);
     panel(c, { x: 0, y, w: width, h: height - y + 78 }, 58, "#f6fafe");
-    panel(c, { x: r.x, y: y + 36, w: 90, h: 9 }, 5, "#3089ba");
+    panel(
+      c,
+      { x: r.x, y: y + 36, w: 90, h: 9 },
+      5,
+      scene.planned ? scene.accent : "#3089ba",
+    );
     copy(c, scene, { ...r, y: y + 64, h: r.h - h - 64 }, 96);
   } else {
     masthead(c, logo, scene, r, false);
@@ -595,7 +747,9 @@ export function drawScene(c: Pen, img: Image, logo: Image, scene: Scene) {
   c.imageSmoothingEnabled = true;
   c.imageSmoothingQuality = "high";
   try {
-    if (scene.kind === "photo") editorial(c, img, logo, scene, safe);
+    if (scene.composition === "Ventana" || scene.composition === "Contraste")
+      feature(c, img, logo, scene, safe);
+    else if (scene.kind === "photo") editorial(c, img, logo, scene, safe);
     else product(c, img, logo, scene, safe);
   } finally {
     c.restore();
