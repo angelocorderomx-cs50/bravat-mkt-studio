@@ -1,3 +1,4 @@
+import { learningContext, learningPatch, demoMemory } from "./learning";
 import type { Action, StudioData, AgentKey, Status, User } from "./types";
 import { validAgent, channels, day, roles } from "./studio";
 const id = () => crypto.randomUUID();
@@ -11,7 +12,15 @@ export function simulate(
 ): StudioData {
   const d = structuredClone(source),
     now = new Date().toISOString();
-  if (a.type === "brand") {
+  d.learnings ??= d.brands.flatMap(demoMemory);
+  if (a.type === "learning") {
+    const row =
+      d.learnings.find((r) => r.id === a.id) ??
+      fail("No encontramos la regla.");
+    const change = learningPatch(row, a);
+    if (change) Object.assign(row, change, { updated_at: now });
+    else d.learnings = d.learnings.filter((r) => r.id !== a.id);
+  } else if (a.type === "brand") {
     const b = d.brands.find((b) => b.id === a.id) ?? fail("Marca desconocida.");
     Object.assign(b, {
       brand_md: a.brand_md,
@@ -99,6 +108,75 @@ export function simulate(
       target_agent_key: a.target_agent_key || null,
       created_at: now,
     });
+    // Solo en la demostración se guarda la nota local tal cual, sin llamar a Gemini.
+    const event = d.events[0];
+    const sourceRule = {
+      brand_id: p.brand_id,
+      source_piece_id: p.id,
+      source_event_id: event.id,
+      occurrences: 1,
+      is_active: true,
+      is_promoted: false,
+      times_applied: 0,
+      successes: 0,
+      created_at: now,
+      updated_at: now,
+    };
+    const title = (s: string) => s.trim().split(/\s+/).slice(0, 8).join(" ");
+    if (a.action === "approved") {
+      for (const rule of d.learnings)
+        if (
+          rule.brand_id === p.brand_id &&
+          p.applied_learning_ids?.includes(rule.id)
+        )
+          rule.successes++;
+      if (!p.revision_count)
+        for (const channel of new Set(p.channels)) {
+          const body = p.copy_by_channel[channel];
+          if (body?.trim())
+            d.learnings.unshift({
+              ...sourceRule,
+              id: id(),
+              agent_key: "all",
+              channel,
+              learning_type: "golden_example",
+              title: title(p.title),
+              rule_text: [p.title, p.hooks_ab?.a, p.hooks_ab?.b, body, p.cta]
+                .filter(Boolean)
+                .join("\n"),
+              confidence: 100,
+            });
+        }
+    } else {
+      const agent = a.action === "rejected" ? "all" : a.target_agent_key!;
+      const kind = a.action === "rejected" ? "avoid" : "do";
+      const note = a.comment.trim();
+      const existing = d.learnings.find(
+        (r) =>
+          r.brand_id === p.brand_id &&
+          r.agent_key === agent &&
+          r.learning_type === kind &&
+          r.channel === null &&
+          r.rule_text.toLowerCase() === note.toLowerCase(),
+      );
+      if (existing) {
+        existing.occurrences++;
+        existing.confidence = Math.min(100, existing.confidence + 15);
+        existing.is_promoted = true;
+        existing.updated_at = now;
+      } else
+        d.learnings.unshift({
+          ...sourceRule,
+          id: id(),
+          agent_key: agent,
+          channel: null,
+          learning_type: kind,
+          title: title(note),
+          rule_text: note,
+          confidence: kind === "avoid" ? 80 : 50,
+        });
+      d.learned_events = [...(d.learned_events ?? []), event.id];
+    }
   } else {
     const ag =
       d.agents.find((x) => x.key === a.agent_key && x.is_active) ??
@@ -128,6 +206,22 @@ export function simulate(
         ["rejected", "pending_approval"].includes(p.status)
       )
         fail("Este agente no puede actuar en esta etapa.");
+      if (ag.key !== "smm") {
+        const { ids } = learningContext(
+          d.learnings,
+          b.id,
+          ag.key,
+          p.channels,
+          p.id,
+        );
+        const used = new Set(p.applied_learning_ids);
+        for (const r of d.learnings)
+          if (ids.includes(r.id) && !used.has(r.id)) {
+            r.times_applied++;
+            used.add(r.id);
+          }
+        p.applied_learning_ids = [...used];
+      }
       const next = (s: Status, k: AgentKey | null) => {
         p.status = s;
         p.assigned_agent_key = k;

@@ -1,3 +1,4 @@
+import { queueFeedback } from "../../../../lib/server/queueFeedback";
 import { timingSafeEqual } from "node:crypto";
 import { ApiError, endpoint } from "../../../../lib/server/http";
 import { authorized } from "../../../../lib/server/session";
@@ -18,6 +19,7 @@ export function GET(request: Request) {
       !timingSafeEqual(expected, supplied)
     )
       throw new ApiError(401, "Acceso no autorizado.");
+    queueFeedback(Date.now());
     return runDaily(null);
   });
 }

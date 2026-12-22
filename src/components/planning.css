@@ -15,44 +15,6 @@
   flex-wrap: wrap;
   row-gap: 12px;
 }
-label.pl-select {
-  display: inline-flex;
-  align-items: center;
-  position: relative;
-  gap: 0;
-  max-width: 100%;
-  min-width: 0;
-  color: var(--ink-soft);
-}
-.pl-select select {
-  appearance: none;
-  padding: 0 32px 0 13px;
-  margin: 0;
-  height: 39px;
-  min-width: 0;
-  width: auto;
-  max-width: 100%;
-  border: 1px solid var(--border-strong);
-  border-radius: 11px;
-  background: var(--surface);
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.pl-select svg {
-  position: absolute;
-  pointer-events: none;
-}
-.pl-select svg:first-child {
-  left: 12px;
-}
-.pl-select svg:last-child {
-  right: 11px;
-}
-.pl-select svg + select {
-  padding-left: 35px;
-}
 .btn.pl-square {
   padding: 0;
   width: 37px;
@@ -112,7 +74,7 @@ label.pl-select {
   padding: 12px;
   border-radius: 18px;
   border: 1px solid var(--border);
-  background: rgba(237, 246, 252, .90);
+  background: rgba(237, 246, 252, 0.9);
   scroll-snap-align: start;
   display: grid;
   gap: 10px;
@@ -155,15 +117,23 @@ label.pl-select {
   min-width: 0;
   border-radius: 14px;
   background: #fff;
-  border: 1px solid rgba(255, 255, 255, .95);
+  border: 1px solid rgba(255, 255, 255, 0.95);
   text-align: left;
   box-shadow: var(--shadow);
-  transition: box-shadow 0.15s;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.pl-tile:hover {
-  box-shadow:
-    0 5px 16px #1234580e,
-    0 0 0 1px var(--blue-border);
+.pl-tile:hover,
+.pl-idea:hover {
+  border-color: var(--blue-border);
+}
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  .pl-idea {
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .pl-tile:hover,
+  .pl-idea:hover {
+    transform: translateY(-1px);
+  }
 }
 .pl-brand {
   font-size: 12px;
@@ -616,8 +586,7 @@ label.pl-select {
 .pl-fields label {
   min-width: 0;
 }
-.pl-fields input,
-.pl-fields select {
+.pl-fields input {
   min-width: 0;
 }
 .pl-form legend {
@@ -664,27 +633,12 @@ label.pl-select {
   .card.pl-calendar {
     padding: 13px;
   }
-  .pl-select select {
-    font-size: 12px;
-    padding-right: 25px;
-    padding-left: 9px;
-  }
-  .pl-select svg + select {
-    padding-left: 28px;
-  }
-  .pl-select svg:first-child {
-    left: 8px;
-  }
-  .pl-select svg:last-child {
-    right: 7px;
-  }
   .pl-filters {
     width: 100%;
     flex-wrap: wrap;
   }
-  .pl-filters .pl-select,
-  .pl-filters .pl-select select {
-    flex: 1;
+  .pl-filters .pl-filter {
+    flex: 1 1 170px;
   }
   .pl-segments button {
     padding: 7px 10px;
@@ -712,9 +666,11 @@ label.pl-select {
   }
 }
 
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+@supports (
+  (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))
+) {
   .pl-tile {
-    background: rgba(255, 255, 255, .90);
+    background: rgba(255, 255, 255, 0.9);
     -webkit-backdrop-filter: blur(20px) saturate(165%);
     backdrop-filter: blur(20px) saturate(165%);
   }

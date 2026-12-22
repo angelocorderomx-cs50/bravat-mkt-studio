@@ -202,7 +202,7 @@ function Artwork({
   }
   return (
     <div className={styles.art}>
-      <div className={styles.stage} aria-busy={!png}>
+      <div className={styles.stage + (!png ? " shimmer" : "")} aria-busy={!png}>
         <canvas
           ref={canvas}
           key={page}
@@ -215,9 +215,8 @@ function Artwork({
             title +
             (scene.kind === "photo" ? " · Imagen ilustrativa" : "")
           }
-          hidden={!png}
+          style={{ opacity: png ? 1 : 0 }}
         />
-        {!png && <span role="status">Preparando imagen con logo…</span>}
       </div>
       <div className={styles.controls}>
         {count > 1 && (

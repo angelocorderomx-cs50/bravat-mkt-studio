@@ -58,6 +58,18 @@ export const dispatchBody = z
 export const actionBody = z.discriminatedUnion("type", [
   z
     .strictObject({
+      type: z.literal("learning"),
+      op: z.enum(["pin", "toggle", "delete", "edit"]),
+      id: uuid,
+      brand_id: uuid,
+      expected_updated_at: instant,
+      rule_text: text(2000).optional(),
+    })
+    .refine((a) => (a.op === "edit") === Boolean(a.rule_text), {
+      path: ["rule_text"],
+    }),
+  z
+    .strictObject({
       type: z.literal("review"),
       piece_id: uuid,
       action: z.enum(["approved", "changes_requested", "rejected"]),

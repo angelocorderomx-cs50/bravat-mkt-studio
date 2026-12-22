@@ -122,6 +122,7 @@ async function test() {
             { error: { message: "Aviso de prueba" } },
             { status },
           );
+        assert.equal(context.memoria.reglas[0].texto, "Prueba de contexto");
         const fields = body.generationConfig.responseJsonSchema.properties;
         if (correction) {
           assert.equal(
@@ -163,6 +164,20 @@ async function test() {
       );
       const endpoint = url.pathname.replace(/^\/rest\/v1\//, "");
       if (method === "GET") {
+        if (endpoint === "agent_learnings") {
+          assert.equal(url.searchParams.get("brand_id"), "eq." + brands[0].id);
+          return Response.json([
+            {
+              id: brands[0].id,
+              brand_id: brands[0].id,
+              is_active: true,
+              agent_key: "all",
+              learning_type: "do",
+              rule_text: "Prueba de contexto",
+              channel: null,
+            },
+          ]);
+        }
         if (endpoint === "brands" && correction)
           return Response.json(brands[0]);
         if (endpoint === "content_pieces" && correction)
@@ -262,6 +277,7 @@ async function test() {
           Object.keys(body.p_draft.copy_by_channel).sort(),
           [...channels].sort(),
         );
+        assert.deepEqual(body.p_draft.applied_learning_ids, [brands[0].id]);
         drafts.push(body.p_draft);
         return Response.json(randomUUID());
       }

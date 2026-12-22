@@ -67,17 +67,10 @@ type Props = {
   piece: Piece;
   source: (channel: Channel) => string | undefined;
   close: () => void;
-  accepted: () => void;
   approveOnly: () => void;
 };
 
-export function ScheduleOptions({
-  piece,
-  source,
-  close,
-  accepted,
-  approveOnly,
-}: Props) {
+export function ScheduleOptions({ piece, source, close, approveOnly }: Props) {
   const { brand, user, demo, busy, act } = useStudio();
   const permitted =
     brand.slug === "bravat" &&
@@ -116,9 +109,7 @@ export function ScheduleOptions({
         if (!controller.signal.aborted) setLookup(data);
       } catch {
         if (!controller.signal.aborted)
-          setProblem(
-            "No se pudo consultar Buffer. Cierra esta ventana para reintentar o aprueba sin programar.",
-          );
+          setProblem("Buffer no responde. Reintenta o aprueba sin programar.");
       }
     }
     void read();
@@ -156,9 +147,7 @@ export function ScheduleOptions({
       return;
     const scheduled = date && count ? instant(date) : null;
     if (date && count && (!scheduled || expired(scheduled))) {
-      setProblem(
-        "Elige una fecha y hora futuras de Tijuana o deja el campo vacío para usar la cola.",
-      );
+      setProblem("Elige una hora futura de Tijuana o deja la fecha vacía.");
       return;
     }
     lock.current = true;
@@ -188,9 +177,7 @@ export function ScheduleOptions({
       }
       if (controller.signal.aborted) return;
       if (scheduled && expired(scheduled)) {
-        setProblem(
-          "La hora elegida ya pasó. Selecciona otra. La pieza sigue pendiente.",
-        );
+        setProblem("La hora ya pasó. Elige otra para continuar.");
         return;
       }
       submitted = true;
@@ -212,24 +199,23 @@ export function ScheduleOptions({
           ...(piece.video_url ? { video_logo_confirmed: checked } : {}),
         },
         count
-          ? "Revisión guardada. Consulta el resultado por canal en Aprobaciones."
-          : "Pieza aprobada para publicación manual. Copia el texto en Aprobaciones.",
+          ? "Programación guardada en Buffer."
+          : "Aprobada para publicación manual.",
       );
-      if (saved) accepted();
-      else setUncertain(true);
+      if (!saved && !controller.signal.aborted) setUncertain(true);
     } catch {
       if (!controller.signal.aborted) {
         if (submitted) setUncertain(true);
         else
           setProblem(
-            "No se pudieron preparar las imágenes de " +
+            "Falló la preparación de " +
               preparing +
-              ". La pieza sigue pendiente. Vuelve a intentarlo o aprueba sin programar.",
+              ". Reintenta o aprueba sin programar.",
           );
       }
     } finally {
       lock.current = false;
-      setProgress("");
+      if (!controller.signal.aborted) setProgress("");
     }
   }
 
@@ -243,7 +229,15 @@ export function ScheduleOptions({
       <div className="stack" aria-busy={waiting}>
         <strong>{piece.title}</strong>
         {!lookup && !problem && (
-          <p role="status">Consultando las cuentas de Bravat…</p>
+          <div
+            role="status"
+            aria-label="Consultando cuentas"
+            className={styles.skeleton}
+          >
+            {available.map((c) => (
+              <span key={c} />
+            ))}
+          </div>
         )}
         {lookup && (
           <>
@@ -294,9 +288,7 @@ export function ScheduleOptions({
                     aria-expanded={preview === c}
                     onClick={() => setPreview(preview === c ? null : c)}
                   >
-                    {preview === c
-                      ? "Ocultar vista previa"
-                      : "Ver portada y texto"}
+                    {preview === c ? "Ocultar" : "Vista previa"}
                   </button>
                   {preview === c && (
                     <div className={styles.mini}>
@@ -317,17 +309,14 @@ export function ScheduleOptions({
               ))}
             </fieldset>
             {!available.length ? (
-              <p>
-                Estos canales ya tienen un envío registrado. Comprueba las
-                fechas en Buffer.
-              </p>
+              <p>Envíos registrados. Consulta las fechas en Buffer.</p>
             ) : !selected.length ? (
               <p>Selecciona al menos un canal.</p>
             ) : (
               <>
                 {count > 0 && (
                   <label>
-                    Fecha y hora de Tijuana (opcional)
+                    Fecha y hora · Tijuana
                     <input
                       type="datetime-local"
                       disabled={disabled}
@@ -335,8 +324,7 @@ export function ScheduleOptions({
                       onChange={(e) => setDate(e.target.value)}
                     />
                     <small>
-                      Sin fecha, Buffer usará el siguiente espacio disponible de
-                      cada cuenta.
+                      Sin fecha, se usará el próximo espacio de cada cuenta.
                     </small>
                   </label>
                 )}
@@ -354,8 +342,7 @@ export function ScheduleOptions({
                     <p>
                       {count
                         ? "Los canales manuales quedan fuera de Buffer."
-                        : "La pieza se aprobará sin enviar nada a Buffer."}{" "}
-                      Copia el texto de cada canal manual en Aprobaciones.
+                        : "Aprobación manual sin envío a Buffer."}
                     </p>
                   )}
                 </div>
@@ -369,8 +356,7 @@ export function ScheduleOptions({
                   checked={checked}
                   onChange={(e) => check(e.target.checked)}
                 />
-                Confirmo que el archivo de video muestra el logo de Bravat en
-                todas las escenas.
+                Confirmo el logo de Bravat en todas las escenas.
               </label>
             )}
             <label>
@@ -392,8 +378,7 @@ export function ScheduleOptions({
         )}
         {uncertain && (
           <p role="alert" className="red">
-            No se pudo confirmar el resultado. Actualiza Studio y revisa el
-            historial y la cola de Buffer antes de volver a enviar.
+            Envío sin confirmar. Revisa la cola de Buffer antes de reintentar.
           </p>
         )}
         {progress && (
@@ -495,9 +480,14 @@ export function DeliveryStatus({
         piece.status !== "rejected" &&
         piece.status !== "published" && (
           <>
-            <button type="button" className="btn" onClick={copy}>
+            <button
+              type="button"
+              className="btn"
+              aria-label={copied ? "Texto copiado" : "Copiar copy del canal"}
+              onClick={copy}
+            >
               {copied ? <Check size={16} /> : <Clipboard size={16} />}
-              {copied ? "Texto copiado" : "Copiar copy del canal"}
+              {copied ? "Texto copiado" : "Copiar texto"}
             </button>
             {fallback && (
               <label>

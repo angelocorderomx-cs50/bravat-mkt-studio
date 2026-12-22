@@ -1,3 +1,4 @@
+import { queueFeedback } from "../../../lib/server/queueFeedback";
 import { checkModels } from "../../../lib/server/modelCheck";
 import { actionBody } from "../../../lib/server/contracts";
 import { studioData } from "../../../lib/server/data";
@@ -16,12 +17,17 @@ export function GET(request: Request) {
 }
 
 export function POST(request: Request) {
+  const started = Date.now();
   return endpoint(request, async () => {
     const { id, user } = await authorized();
     if (new URL(request.url).searchParams.get("check") === "gemini")
       return checkModels();
     const logo = new URL(request.url).searchParams.get("logo");
     if (logo !== null) return uploadLogo(request, user.role, logo);
-    return mutate(id, user.role, await readBody(request, actionBody));
+    const action = await readBody(request, actionBody);
+    const saved = await mutate(id, user.role, action);
+    if (action.type === "review" && action.action !== "approved")
+      queueFeedback(started, action.piece_id);
+    return saved;
   });
 }

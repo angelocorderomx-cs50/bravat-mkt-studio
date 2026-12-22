@@ -27,6 +27,18 @@
   white-space: normal;
 }
 
+.loadingTag {
+  width: 135px;
+  height: 25px;
+  border-radius: 20px;
+}
+
+.loadingChannel {
+  height: 104px;
+  grid-column: 1 / -1;
+  border-radius: 10px;
+}
+
 .panel > p,
 .feedback {
   font-size: 13px;
@@ -107,19 +119,17 @@
   min-width: 0;
 }
 
-.select,
+.account,
 .labels {
   grid-column: 1 / -1;
   min-width: 0;
 }
 
-.select {
-  font-size: 13px;
-  padding-block: 8px;
-  text-overflow: ellipsis;
+.account {
+  width: 100%;
 }
 
-.select:disabled {
+.account:disabled {
   background: var(--bg-soft);
   color: var(--ink-soft);
   opacity: 1;
@@ -204,10 +214,6 @@
 
   .channel {
     margin-inline: 12px;
-  }
-
-  .select {
-    font-size: 16px;
   }
 
   .toggle {

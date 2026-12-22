@@ -1,7 +1,8 @@
 import {
   createContext,
   useContext,
-  useEffect,
+  useLayoutEffect,
+  useState,
   useRef,
   type ReactNode,
 } from "react";
@@ -42,6 +43,7 @@ export type State = ReturnType<typeof scope> & {
   user: User;
   connections: Connections;
   busy: boolean;
+  bufferHealth?: "unconfigured" | "offline" | "connected" | "unknown";
   act: (action: Action, success: string) => Promise<boolean>;
   go: (page: string) => void;
   open: (piece: Piece) => void;
@@ -75,7 +77,9 @@ export function Logo({
   }
   return (
     <span
-      className={"brandLogo" + (small ? " smallLogo" : "") + (corca ? " corca" : "")}
+      className={
+        "brandLogo" + (small ? " smallLogo" : "") + (corca ? " corca" : "")
+      }
       aria-hidden="true"
     >
       {corca && "C"}
@@ -86,7 +90,7 @@ export function Social({ c }: { c: Channel }) {
   return (
     <span
       aria-label={channels[c]}
-      title={channels[c]}
+      data-hint={channels[c]}
       className={"network " + c}
     >
       {c === "instagram" ? (
@@ -114,7 +118,7 @@ export function Social({ c }: { c: Channel }) {
 }
 export function Networks({ list }: { list: Channel[] }) {
   return (
-    <span className="networks">
+    <span className="networks gap-1.5">
       {list.map((c) => (
         <Social c={c} key={c} />
       ))}
@@ -182,6 +186,7 @@ export function Heading({
 export function Empty({ children }: { children: ReactNode }) {
   return <div className="empty">{children}</div>;
 }
+export const ClosingContext = createContext(false);
 export function Modal({
   title,
   children,
@@ -194,64 +199,51 @@ export function Modal({
   wide?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [leaving, leave] = useState(false);
+  const drawerClosing = useContext(ClosingContext);
+  const closing = leaving || drawerClosing;
+  function dismiss() {
+    if (closing) return;
+    if (wide || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      close();
+      return;
+    }
+    leave(true);
+    timer.current = setTimeout(close, 220);
+  }
+  useLayoutEffect(() => {
     const el = ref.current!;
     el.showModal();
-    const old = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     return () => {
+      clearTimeout(timer.current);
       el.close();
-      document.body.style.overflow = old;
     };
   }, []);
   return (
     <dialog
-      className={wide ? "wide" : ""}
+      className={(wide ? "wide " : "") + (closing ? "leaving" : "")}
       ref={ref}
       aria-label={title}
       onCancel={(e) => {
         e.preventDefault();
-        close();
+        e.stopPropagation();
+        dismiss();
       }}
       onClick={(e) => {
-        if (e.target === ref.current) close();
+        if (e.target === ref.current) dismiss();
       }}
     >
       <div className="dialogShell">
         <div className="modalHead">
           <h2>{title}</h2>
-          <button className="iconbtn" aria-label="Cerrar" onClick={close}>
+          <button className="iconbtn" aria-label="Cerrar" onClick={dismiss}>
             <X size={20} />
           </button>
         </div>
         <div className="modalBody">{children}</div>
       </div>
     </dialog>
-  );
-}
-export function Alerts({ limit }: { limit?: number }) {
-  const { alerts, pieces, open, go } = useStudio();
-  return alerts.length ? (
-    <div className="alertList">
-      {alerts.slice(0, limit).map((a, i) => (
-        <button
-          key={i}
-          onClick={() => {
-            const p = pieces.find((p) => p.id === a.id);
-            if (p) open(p);
-            else go("agentes");
-          }}
-        >
-          <i className={a.error ? "error" : ""} />
-          <span>
-            <strong>{a.text}</strong>
-            <small>{a.detail}</small>
-          </span>
-        </button>
-      ))}
-    </div>
-  ) : (
-    <Empty>Todo al día. No hay alertas pendientes.</Empty>
   );
 }
 export function TargetDate({ p }: { p: Piece }) {

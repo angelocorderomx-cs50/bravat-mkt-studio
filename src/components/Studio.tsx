@@ -2,6 +2,7 @@
 import {
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useState,
   useRef,
   type FormEvent,
@@ -16,9 +17,7 @@ import {
   SwatchBook,
   Settings2,
   Search,
-  Bell,
   ChevronDown,
-  Check,
   Menu,
   LogOut,
   PanelLeftClose,
@@ -32,14 +31,25 @@ import {
   Mail,
   X,
   ShieldCheck,
-  FlaskConical,
 } from "lucide-react";
-import { Context, Logo, Modal, Cover, Empty, StatusPill, Alerts } from "./ui";
+import { flushSync } from "react-dom";
+import { Context, Logo, Modal, Cover, Empty, StatusPill } from "./ui";
+import {
+  GlassToast,
+  PieceLayer,
+  TooltipLayer,
+  ShimmerShell,
+  motion,
+  reduced,
+} from "./StudioMotion";
+import { Dropdown } from "./Dropdown";
+import { Notifications } from "./Notifications";
+import { demoMemory, reviewPreview, type ReviewChoice } from "../lib/learning";
 import { Dashboard } from "./Dashboard";
-import { InboxPage, PieceModal } from "./Review";
+import { InboxPage } from "./Review";
 import { Pipeline, Calendar, Ideas } from "./Planning";
 import { Agents, BrandPage, Settings } from "./Manage";
-import { scope } from "../lib/studio";
+import { scope, roles } from "../lib/studio";
 import type {
   StudioData,
   User,
@@ -72,7 +82,10 @@ const demo = isDemo();
 type Payload = { data: StudioData; user: User; connections: Connections };
 function DemoPayload(data: StudioData): Payload {
   return {
-    data,
+    data: {
+      ...data,
+      learnings: data.learnings ?? data.brands.flatMap(demoMemory),
+    },
     user: { role: "supervisor", email: "Director Creativo" },
     connections: {
       gemini: false,
@@ -115,8 +128,44 @@ export default function Studio() {
     [search, query] = useState(""),
     [mobile, show] = useState(false),
     [slim, collapse] = useState(false);
+  const [optimistic, preview] = useState<ReviewChoice | null>(null);
+  const [buffer, health] = useState<"offline" | "connected" | "unknown">(
+    "unknown",
+  );
+  const [narrow, setNarrow] = useState(false);
+  const sidebar = useRef<HTMLElement>(null),
+    workspace = useRef<HTMLDivElement>(null);
+  const menuTrigger = useRef<HTMLButtonElement>(null);
+  const trackedNotes = useRef(new Set<string>());
   const lock = useRef(false),
     loadNumber = useRef(0);
+  function toggleSidebar() {
+    const el = workspace.current;
+    const next = !slim;
+    const before = el?.getBoundingClientRect();
+    flushSync(() => collapse(next));
+    try {
+      localStorage.setItem("studio.sidebar", next ? "slim" : "full");
+    } catch {}
+    if (!el || !before || reduced()) return;
+    el.getAnimations().forEach((animation) => animation.cancel());
+    const after = el.getBoundingClientRect();
+    if (after.width > 0)
+      el.animate(
+        [
+          {
+            transform:
+              "translateX(" +
+              (before.left - after.left) +
+              "px) scaleX(" +
+              before.width / after.width +
+              ")",
+          },
+          { transform: "none" },
+        ],
+        motion,
+      );
+  }
   function notify(text: string, bad = false) {
     setToast({ text, bad });
     clearTimeout(timer.current);
@@ -133,6 +182,8 @@ export default function Studio() {
     setPage(target);
     try {
       history.pushState(null, "", (localFile() ? "#" : "") + "/" + target);
+      if (page === "agentes" && target === "agentes")
+        window.dispatchEvent(new PopStateEvent("popstate"));
     } catch {}
     window.scrollTo(0, 0);
   }
@@ -147,7 +198,7 @@ export default function Studio() {
       sessionStorage.setItem("studio-brand", id);
     } catch {}
   }
-  async function refresh() {
+  async function refresh(reviewed?: string) {
     const ticket = ++loadNumber.current;
     try {
       if (demo) {
@@ -171,7 +222,23 @@ export default function Studio() {
         throw Error(
           "No hay marcas activas. Carga la configuración inicial en Supabase.",
         );
-      setInfo(json);
+      const fresh = json as Payload;
+      if (reviewed) {
+        const latest = fresh.data.events.find(
+          (e) => e.piece_id === reviewed && e.action === "changes_requested",
+        );
+        if (latest && fresh.data.pending_learning_events?.includes(latest.id))
+          trackedNotes.current.add(latest.id);
+      }
+      for (const eventId of trackedNotes.current) {
+        if (fresh.data.pending_learning_events?.includes(eventId)) continue;
+        trackedNotes.current.delete(eventId);
+        if (!fresh.data.learned_events?.includes(eventId)) continue;
+        const event = fresh.data.events.find((e) => e.id === eventId);
+        if (event?.target_agent_key)
+          notify("Guardado en la memoria de " + roles[event.target_agent_key]);
+      }
+      setInfo(fresh);
       setLogin(false);
       setError("");
       return true;
@@ -189,17 +256,42 @@ export default function Studio() {
       setPage(route());
       close();
     };
+    const media = matchMedia("(max-width: 1000px)");
+    function resize() {
+      setNarrow(media.matches);
+      if (!media.matches) show(false);
+    }
+    media.addEventListener("change", resize);
     const keys = (e: KeyboardEvent) => {
+      if (document.querySelector("dialog[open]")) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         close();
         pop("search");
       }
-      if (e.key === "Escape") show(false);
+      if (e.key === "Escape" && !e.defaultPrevented) show(false);
+      if (
+        e.key === "Tab" &&
+        sidebar.current?.classList.contains("mobileOpen")
+      ) {
+        const buttons = [...sidebar.current.querySelectorAll("button")].filter(
+          (b) => b.offsetWidth > 0 && !b.disabled,
+        );
+        if (e.shiftKey && document.activeElement === buttons[0]) {
+          e.preventDefault();
+          buttons.at(-1)?.focus();
+        }
+        if (!e.shiftKey && document.activeElement === buttons.at(-1)) {
+          e.preventDefault();
+          buttons[0]?.focus();
+        }
+      }
     };
     const start = window.setTimeout(() => {
       sync();
+      resize();
       try {
+        collapse(localStorage.getItem("studio.sidebar") === "slim");
         setBrand(sessionStorage.getItem("studio-brand") || "");
       } catch {}
       updateStudio();
@@ -212,11 +304,70 @@ export default function Studio() {
     window.addEventListener("storage", update);
     return () => {
       clearTimeout(start);
+      clearTimeout(timer.current);
+      media.removeEventListener("change", resize);
       window.removeEventListener("popstate", sync);
       window.removeEventListener("keydown", keys);
       window.removeEventListener("storage", update);
     };
   }, []);
+  useLayoutEffect(() => {
+    if (!mobile) return;
+    const trigger = menuTrigger.current;
+    sidebar.current
+      ?.querySelector<HTMLButtonElement>(".mobileMenuTitle button")
+      ?.focus({ preventScroll: true });
+    return () => {
+      requestAnimationFrame(() => {
+        if (!document.querySelector("dialog[open]"))
+          trigger?.focus({ preventScroll: true });
+      });
+    };
+  }, [mobile]);
+
+  const activeBrand =
+    info?.data.brands.find((b) => b.active && b.id === brandId) ??
+    info?.data.brands.find((b) => b.active);
+  useEffect(() => {
+    if (demo || !info?.connections.publisher || activeBrand?.slug !== "bravat")
+      return;
+    const controller = new AbortController();
+    void fetch("/api/channels/buffer/sync", {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then(async (r) => (r.ok ? r.json() : null))
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(result?.connections)) return health("unknown");
+        const rows = result.connections as {
+          brand_id: string | null;
+          status: string;
+        }[];
+        health(
+          rows.some(
+            (row) =>
+              row.brand_id === activeBrand.id && row.status === "connected",
+          )
+            ? "connected"
+            : "offline",
+        );
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) health("unknown");
+      });
+    return () => controller.abort();
+  }, [info?.connections.publisher, activeBrand?.id, activeBrand?.slug, page]);
+  useEffect(() => {
+    if (!info || demo || !info.data.pending_learning_events?.length) return;
+    const wait = setTimeout(
+      () => {
+        if (!document.hidden && !lock.current && !panel) updateStudio();
+      },
+      trackedNotes.current.size ? 8500 : 45000,
+    );
+    return () => clearTimeout(wait);
+  }, [info, selected, panel]);
   useEffect(() => {
     if (!info || demo) return;
     const handle = setInterval(() => {
@@ -261,6 +412,7 @@ export default function Studio() {
       busySet(false);
     }
   }
+  if (!info && !login && !error) return <ShimmerShell />;
   if (!info)
     return (
       <main className="access" aria-busy={busy}>
@@ -345,7 +497,8 @@ export default function Studio() {
         </div>
       </main>
     );
-  const { data: db, user, connections } = info,
+  const { user, connections } = info;
+  const db = optimistic ? reviewPreview(info.data, optimistic) : info.data,
     brands = db.brands.filter((b) => b.active),
     brand = brands.find((b) => b.id === brandId) || brands[0];
   const scoped = scope(db, brand.id);
@@ -353,6 +506,14 @@ export default function Studio() {
     if (lock.current) return false;
     lock.current = true;
     busySet(true);
+    const reviewing =
+      a.type === "review" && !demo && user.role === "supervisor";
+    if (reviewing) {
+      ++loadNumber.current;
+      preview(a);
+      close();
+    }
+    let committed = false;
     try {
       let msg = "";
       if (demo) {
@@ -379,19 +540,49 @@ export default function Studio() {
           if (r.status === 401 || r.status === 409) await refresh();
           throw Error(body.error);
         }
-        if (!(await refresh()))
+        committed = true;
+        if (
+          !(await refresh(
+            reviewing && a.action === "changes_requested"
+              ? a.piece_id
+              : undefined,
+          ))
+        )
           msg = "Se recibió el cambio. Actualiza para comprobar el estado.";
         else msg = body.warning || "";
       }
-      notify(msg || success, Boolean(msg));
+      notify(
+        msg ||
+          (a.type === "review" &&
+          a.action === "changes_requested" &&
+          a.target_agent_key
+            ? (demo ? "Guardado en la memoria de " : "Cambios guardados · ") +
+              roles[a.target_agent_key]
+            : success),
+        Boolean(msg),
+      );
       return true;
     } catch (e) {
+      if (reviewing && e instanceof TypeError) void refresh();
       notify(
-        e instanceof Error ? e.message : "No se pudo completar la operación.",
+        reviewing && e instanceof TypeError
+          ? "Sin confirmación. Comprueba el estado antes de reintentar."
+          : e instanceof Error
+            ? e.message
+            : "No se pudo completar la operación.",
         true,
       );
       return false;
     } finally {
+      if (reviewing) {
+        if (committed)
+          setInfo((current) =>
+            current && current === info
+              ? { ...current, data: reviewPreview(current.data, a) }
+              : current,
+          );
+        preview(null);
+      }
       lock.current = false;
       busySet(false);
     }
@@ -405,6 +596,12 @@ export default function Studio() {
   }
   const state = {
     ...scoped,
+    bufferHealth:
+      demo || brand.slug !== "bravat"
+        ? ("unknown" as const)
+        : !connections.publisher
+          ? ("unconfigured" as const)
+          : buffer,
     db,
     brand,
     demo,
@@ -436,14 +633,30 @@ export default function Studio() {
       <div
         className={"studio " + (mobile ? "mobile " : "") + (slim ? "slim" : "")}
       >
-        {mobile && (
-          <button
-            className="scrim"
-            aria-label="Cerrar navegación"
-            onClick={() => show(false)}
-          />
-        )}
-        <aside id="studio-menu" aria-label="Navegación de Studio">
+        <div className="scrim" aria-hidden="true" onClick={() => show(false)} />
+        <div className="sidebarGlass" aria-hidden="true" />
+        <aside
+          id="studio-menu"
+          aria-label="Navegación de Studio"
+          ref={sidebar}
+          inert={narrow && !mobile}
+          className={mobile ? "mobileOpen" : ""}
+          role={mobile ? "dialog" : undefined}
+          aria-modal={mobile || undefined}
+        >
+          <div className="sideBarTop">
+            <h4>Espacio de trabajo</h4>
+            <button
+              className="iconbtn fold"
+              aria-expanded={!slim}
+              aria-controls="studio-menu"
+              aria-label={slim ? "Expandir menú" : "Contraer menú"}
+              data-hint={slim ? "Expandir menú" : "Contraer menú"}
+              onClick={toggleSidebar}
+            >
+              {slim ? <PanelLeftOpen /> : <PanelLeftClose />}
+            </button>
+          </div>
           <div className="mobileMenuTitle">
             <strong>MKT Studio</strong>
             <button
@@ -456,7 +669,7 @@ export default function Studio() {
           </div>
           {["Espacio de trabajo", "Administración"].map((title, i) => (
             <nav key={i} aria-label={title}>
-              <h4>{title}</h4>
+              {i === 1 && <h4>{title}</h4>}
               {menu
                 .slice(i ? 5 : 0, i ? 8 : 5)
                 .map(({ name, icon: Icon, id }) => (
@@ -465,7 +678,8 @@ export default function Studio() {
                     className={page === id ? "chosen" : ""}
                     aria-current={page === id ? "page" : undefined}
                     onClick={() => go(id)}
-                    title={name}
+                    aria-label={name}
+                    data-hint={slim ? name : undefined}
                   >
                     <Icon />
                     <span>{name}</span>
@@ -487,38 +701,21 @@ export default function Studio() {
             <Search size={18} /> Buscar piezas
           </button>
           <button
-            className="mobileCommand"
+            aria-label="Guía rápida"
+            className="sideInfo"
+            data-hint={slim ? "Guía rápida" : undefined}
             onClick={() => {
               show(false);
-              pop("alerts");
+              pop("help");
             }}
           >
-            <Bell size={18} /> Alertas
-          </button>
-          <button
-            aria-label="Ayuda y guía rápida"
-            className="sideInfo"
-            onClick={() => pop("help")}
-          >
             <CircleHelp size={19} />
-            <span>Ayuda y guía rápida</span>
-          </button>
-          <button
-            className="mode"
-            aria-label={demo ? "Modo demo" : "Acceso privado"}
-            onClick={() => go("ajustes")}
-          >
-            {demo ? <FlaskConical size={18} /> : <ShieldCheck size={18} />}
-            <span>
-              <strong>{demo ? "Modo demo" : "Acceso privado"}</strong>
-              <small>
-                {demo ? "Sin publicación real" : "Sesión protegida"}
-              </small>
-            </span>
+            <span>Guía rápida</span>
           </button>
         </aside>
-        <header>
+        <header inert={mobile}>
           <button
+            ref={menuTrigger}
             className="iconbtn drawer"
             aria-label="Abrir menú"
             aria-expanded={mobile}
@@ -535,25 +732,17 @@ export default function Studio() {
             <Logo />
             <span>MKT Studio</span>
           </button>
-          <button
-            className="iconbtn fold"
-            aria-expanded={!slim}
-            aria-controls="studio-menu"
-            aria-label="Alternar barra lateral"
-            onClick={() => collapse(!slim)}
-          >
-            {slim ? <PanelLeftOpen /> : <PanelLeftClose />}
-          </button>
-          <div className="divider fold" />
-          <button
+          <Dropdown
             className="brandSwitch"
-            aria-label={"Cambiar de marca, " + brand.name}
-            onClick={() => pop("brand")}
-          >
-            <Logo small corca={brand.slug === "grupo-corca"} />
-            {brand.name}
-            <ChevronDown size={15} />
-          </button>
+            label="Marca"
+            value={brand.id}
+            onChange={switchBrand}
+            options={brands.map((b) => ({
+              label: b.name,
+              value: b.id,
+              icon: <Logo small corca={b.slug === "grupo-corca"} />,
+            }))}
+          />
           <div className="spacer" />
           <button
             className="searchBtn"
@@ -564,14 +753,7 @@ export default function Studio() {
             <span>Buscar piezas…</span>
             <kbd>⌘ K</kbd>
           </button>
-          <button
-            aria-label="Alertas"
-            className="iconbtn bell"
-            onClick={() => pop("alerts")}
-          >
-            <Bell />
-            {scoped.alerts.length > 0 && <i />}
-          </button>
+          <Notifications />
           <div className="divider" />
           <button
             className="profile"
@@ -583,43 +765,27 @@ export default function Studio() {
             <ChevronDown size={15} />
           </button>
         </header>
-        <div className="workspace">
+        <div className="workspace" inert={mobile} ref={workspace}>
           <main className="main" key={page + brand.id}>
             <View />
           </main>
         </div>
-        {panel === "brand" && (
-          <Modal title="Cambiar de marca" close={close}>
-            {brands.map((b) => (
-              <button
-                className="listRow"
-                key={b.id}
-                onClick={() => switchBrand(b.id)}
-              >
-                <Logo small corca={b.slug === "grupo-corca"} />
-                {b.name}
-                {b.id === brand.id && <Check size={18} className="ml-auto" />}
-              </button>
-            ))}
-          </Modal>
-        )}
-        {panel === "alerts" && (
-          <Modal title="Alertas rápidas" close={close}>
-            <Alerts />
-          </Modal>
-        )}
         {panel === "user" && (
           <Modal title="Mi cuenta" close={close}>
             <div className="stack">
               <strong>{user.email}</strong>
+              <small className="sessionLine">
+                <ShieldCheck size={14} />{" "}
+                {demo ? "Demostración local" : "Sesión protegida"}
+              </small>
               <p>
                 {user.role === "supervisor"
-                  ? "Director Creativo · Puede aprobar, pedir cambios y rechazar piezas."
-                  : "Administrador · Puede gestionar marcas, agentes y producción."}
+                  ? "Director Creativo · Revisión y aprobación"
+                  : "Administrador · Marcas y producción"}
               </p>
               <button className="btn" onClick={() => go("ajustes")}>
                 <Settings2 size={17} />
-                {demo ? "Configurar demostración" : "Ajustes de mi cuenta"}
+                Ajustes de cuenta
               </button>
               {!demo && (
                 <button className="btn" onClick={() => void auth()}>
@@ -631,30 +797,25 @@ export default function Studio() {
           </Modal>
         )}
         {panel === "help" && (
-          <Modal title="Cómo supervisar el contenido" close={close}>
+          <Modal title="Guía rápida" close={close}>
             <div className="stack">
               <p>
-                1. Elige una marca en la barra superior. Convierte una tendencia
-                en una pieza y define para quién es.
+                <strong>1. Elige la marca</strong> en la barra superior.
               </p>
               <p>
-                2. Sigue el avance en Pipeline. Abre una tarjeta para ver su
-                guion y ejecutar el siguiente paso.
+                <strong>2. Abre Tendencias</strong> y convierte una idea en
+                pieza.
               </p>
               <p>
-                3. En Aprobaciones revisa el texto y el arte de cada canal. Solo
-                el Director Creativo puede autorizar la entrega al responsable
-                de redes.
+                <strong>3. Revisa cada canal.</strong> El Director Creativo
+                aprueba o pide cambios.
               </p>
               <p>
-                4. Si algo no está bien, pide cambios y señala quién debe
-                corregirlo. Cada decisión queda en el historial.
+                <strong>4. Consulta Aprendizaje</strong> en Agentes para ajustar
+                las reglas.
               </p>
               {demo && (
-                <p className="notice">
-                  En esta demo los cambios se guardan en este navegador. Todas
-                  las ejecuciones son simuladas.
-                </p>
+                <p className="notice">Demostración sin envíos reales.</p>
               )}
               <button className="primary" onClick={() => go("aprobaciones")}>
                 Ir a aprobaciones
@@ -680,19 +841,21 @@ export default function Studio() {
             {!results.length && <Empty>No hay coincidencias.</Empty>}
           </Modal>
         )}
-        {selected && (
-          <PieceModal key={selected.id} p={selected} close={close} />
-        )}
+        <PieceLayer
+          piece={
+            selected
+              ? (db.pieces.find((item) => item.id === selected.id) ?? selected)
+              : null
+          }
+          close={close}
+        />
+        <TooltipLayer />
         {toast.text && (
-          <div className={"toast " + (toast.bad ? "bad" : "")} role="status">
-            {toast.text}
-            <button
-              aria-label="Cerrar aviso"
-              onClick={() => setToast({ text: "", bad: false })}
-            >
-              <X size={18} />
-            </button>
-          </div>
+          <GlassToast
+            text={toast.text}
+            bad={toast.bad}
+            close={() => setToast({ text: "", bad: false })}
+          />
         )}
       </div>
     </Context.Provider>

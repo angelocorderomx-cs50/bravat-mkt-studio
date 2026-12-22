@@ -3,7 +3,15 @@ import { DeliveryStatus, ScheduleOptions } from "./ScheduleOptions";
 import { postText } from "../lib/postText";
 import { logoUrl } from "../lib/logos";
 import { brandIssues } from "../lib/brandRules";
-import { useState } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
+import { Dropdown } from "./Dropdown";
+import styles from "./Review.module.css";
 import {
   Check,
   CircleCheckBig,
@@ -11,8 +19,12 @@ import {
   Archive,
   ExternalLink,
   History,
+  BookOpen,
+  ChevronDown,
   Play,
   CalendarDays,
+  SlidersHorizontal,
+  Inbox,
   CalendarCheck,
   ChevronRight,
   Image as Picture,
@@ -26,9 +38,7 @@ import {
   Social,
   Networks,
   StatusPill,
-  Empty,
   Cover,
-  TargetDate,
   Logo,
 } from "./ui";
 import {
@@ -42,102 +52,203 @@ import {
   roles,
   stages,
   timeOf,
+  pieceDay,
   validAgent,
 } from "../lib/studio";
 import type { AgentKey, Channel, Piece, Status } from "../lib/types";
+
+const filters = [
+  "pending_approval",
+  "changes_requested",
+  "approved",
+  "scheduled",
+  "rejected",
+  "all",
+] as const satisfies readonly (Status | "all")[];
+
+type Filter = (typeof filters)[number];
+
+function navigateTabs(event: KeyboardEvent<HTMLDivElement>) {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  const tabs = [
+    ...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+  ];
+  const index = tabs.findIndex((button) => button === event.target);
+  if (index < 0) return;
+  event.preventDefault();
+  const next =
+    event.key === "Home"
+      ? 0
+      : event.key === "End"
+        ? tabs.length - 1
+        : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) %
+          tabs.length;
+  tabs[next].focus({ preventScroll: true });
+  tabs[next].click();
+}
+
+function StatusTabs({
+  status,
+  filter,
+  counts,
+  id,
+}: {
+  status: Filter;
+  filter: (status: Filter) => void;
+  counts: Record<Filter, number>;
+  id: string;
+}) {
+  const strip = useRef<HTMLDivElement>(null);
+  const marker = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const rail = strip.current;
+    const line = marker.current;
+    if (!rail || !line) return;
+    const selected = rail.querySelector<HTMLButtonElement>(
+      '[aria-selected="true"]',
+    );
+    if (!selected) return;
+    function position() {
+      if (!line || !selected || !rail) return;
+      const start = selected.offsetLeft;
+      const width = selected.offsetWidth;
+      line.style.transform = `translate3d(${start}px,0,0) scaleX(${width / 100})`;
+      // Solo desplazar la tira local, sin mover el resto de la página.
+      if (start < rail.scrollLeft) rail.scrollLeft = start;
+      else if (start + width > rail.scrollLeft + rail.clientWidth)
+        rail.scrollLeft = start + width - rail.clientWidth;
+    }
+    position();
+    const resize = new ResizeObserver(position);
+    resize.observe(rail);
+    rail.querySelectorAll("button").forEach((node) => resize.observe(node));
+    return () => resize.disconnect();
+  }, [status]);
+  return (
+    <div
+      className={styles.filters}
+      ref={strip}
+      aria-label="Estado"
+      role="tablist"
+      onKeyDown={navigateTabs}
+    >
+      {filters.map((s) => (
+        <button
+          type="button"
+          key={s}
+          id={id + "-" + s}
+          role="tab"
+          aria-controls={id}
+          aria-selected={s === status}
+          tabIndex={s === status ? 0 : -1}
+          onClick={() => filter(s)}
+        >
+          {s === "all" ? "Todas" : stages[s]}
+          <span>{counts[s]}</span>
+        </button>
+      ))}
+      <span ref={marker} className={styles.indicator} aria-hidden />
+    </div>
+  );
+}
+
 export function InboxPage() {
-  const { pending, pieces, open, brand, db, switchBrand } = useStudio();
-  const [status, filter] = useState<Status | "all">("pending_approval"),
+  const { pending, pieces, open, today } = useStudio();
+  const [status, filter] = useState<Filter>("pending_approval"),
     [channel, filterChannel] = useState<Channel | "">("");
-  const list = (
+  const panel = useId();
+  const byChannel = (p: Piece) => !channel || p.channels.includes(channel);
+  const available = pieces.filter(byChannel);
+  const counts: Record<Filter, number> = {
+    all: available.length,
+    pending_approval: 0,
+    approved: 0,
+    rejected: 0,
+    changes_requested: 0,
+    scheduled: 0,
+  };
+  for (const p of available) {
+    if (Object.hasOwn(counts, p.status)) counts[p.status as Filter]++;
+  }
+  const list =
     status === "pending_approval"
-      ? pending
-      : pieces.filter((p) => status === "all" || p.status === status)
-  ).filter((p) => !channel || p.channels.includes(channel));
+      ? pending.filter(byChannel)
+      : available.filter((p) => status === "all" || p.status === status);
   return (
     <>
-      <Heading
-        title="Aprobaciones"
-        sub={
-          brand.slug === "bravat"
-            ? "Revisa el contenido y elige si quieres programarlo en Buffer."
-            : "Revisa el contenido de Grupo Corca para su publicación manual."
-        }
-      >
-        <select
-          className="shrink"
-          aria-label="Marca"
-          value={brand.id}
-          onChange={(e) => switchBrand(e.target.value)}
-        >
-          {db.brands
-            .filter((b) => b.active)
-            .map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-        </select>
-        <select
-          className="shrink"
-          aria-label="Canal"
+      <Heading title="Aprobaciones" sub="Aprueba, pide cambios o programa.">
+        <Dropdown
+          label="Canal"
+          align="end"
+          className={styles.channelFilter}
+          leading={
+            channel ? <Social c={channel} /> : <SlidersHorizontal size={16} />
+          }
           value={channel}
-          onChange={(e) => filterChannel(e.target.value as Channel | "")}
-        >
-          <option value="">Todos los canales</option>
-          {keys.map((c) => (
-            <option value={c} key={c}>
-              {channels[c]}
-            </option>
-          ))}
-        </select>
+          onChange={(value) => filterChannel(value as Channel | "")}
+          options={[
+            { value: "", label: "Todos los canales" },
+            ...keys.map((c) => ({
+              value: c,
+              label: channels[c],
+              icon: <Social c={c} />,
+            })),
+          ]}
+        />
       </Heading>
-      <div className="tabs">
-        {(
-          [
-            "pending_approval",
-            "changes_requested",
-            "approved",
-            "scheduled",
-            "rejected",
-            "all",
-          ] as const
-        ).map((s) => (
-          <button
-            key={s}
-            className={s === status ? "on" : ""}
-            onClick={() => filter(s)}
-          >
-            {s === "all" ? "Todas las piezas" : stages[s]}{" "}
-            <span>
-              {s === "all"
-                ? pieces.length
-                : pieces.filter((p) => p.status === s).length}
-            </span>
-          </button>
-        ))}
-      </div>
-      <section className="card inbox">
+      <StatusTabs status={status} filter={filter} counts={counts} id={panel} />
+      <section
+        id={panel}
+        className={"card " + styles.inbox}
+        role="tabpanel"
+        aria-labelledby={panel + "-" + status}
+      >
         {list.map((p) => (
-          <button className="listRow" key={p.id} onClick={() => open(p)}>
+          <button className={styles.row} key={p.id} onClick={() => open(p)}>
             <Cover p={p} />
-            <div className="grow">
+            <span className={styles.headline}>
               <strong>{p.title}</strong>
               <small>
-                {formats[p.format]} · {p.pillar} · {p.revision_count}{" "}
-                {p.revision_count === 1 ? "revisión" : "revisiones"}
+                {formats[p.format]}
+                {p.pillar && <span> · {p.pillar}</span>}
+                {p.revision_count > 0 && (
+                  <span> · {p.revision_count} rev.</span>
+                )}
               </small>
-            </div>
-            <Networks list={p.channels} />
-            <span className="inboxDate">
-              <CalendarDays size={15} />
-              <TargetDate p={p} />
             </span>
-            <StatusPill status={p.status} />
-            <ChevronRight size={18} />
+            <Networks list={p.channels} />
+            <span className={styles.date}>
+              <CalendarDays size={15} />
+              {pieceDay(p) === today ? "Hoy" : dateLabel(timeOf(p))}
+            </span>
+            <span className={styles.intent}>
+              <StatusPill status={p.status} />
+              <span className={styles.action} aria-hidden>
+                {p.status === "pending_approval" ? "Revisar" : "Ver pieza"}
+              </span>
+            </span>
+            <ChevronRight className={styles.chevron} size={17} />
           </button>
         ))}
-        {!list.length && <Empty>No hay piezas con estos filtros.</Empty>}
+        {!list.length && (
+          <div className={styles.empty} role="status">
+            <Inbox size={24} aria-hidden />
+            {channel ? (
+              <>
+                <strong>Sin piezas en {channels[channel]}</strong>
+                <button className="textBtn" onClick={() => filterChannel("")}>
+                  Quitar filtro
+                </button>
+              </>
+            ) : (
+              <strong>
+                {status === "pending_approval"
+                  ? "Todo al día"
+                  : "Sin piezas en este estado"}
+              </strong>
+            )}
+          </div>
+        )}
       </section>
     </>
   );
@@ -177,9 +288,7 @@ function Preview({
   const player = media && /\.(mp4|mov|webm)(\?|$)/i.test(media);
   const content = (
     <div className="caption">
-      <p>
-        {postText(p, c) || "El texto de este canal aún está en producción."}
-      </p>
+      <p>{postText(p, c) || "Texto en preparación."}</p>
     </div>
   );
   const first = c === "facebook" || c === "gbp";
@@ -197,7 +306,7 @@ function Preview({
         ) : (
           <Logo small corca={brand.slug === "grupo-corca"} />
         )}
-        <strong>{brand.name}</strong>
+        {!mark && <strong>{brand.name}</strong>}
         <Social c={c} />
       </div>
       {first && content}
@@ -217,13 +326,11 @@ function Preview({
           href={media}
         >
           <Play />
-          Verificar logo en el video original <ExternalLink />
+          Ver video original <ExternalLink />
         </a>
       )}
       {p.format === "reel_video" && !media && (
-        <small className="mediaLink">
-          Vista de portada · Video no disponible
-        </small>
+        <small className="mediaLink">Portada · Video pendiente</small>
       )}
       {!first && content}
       <DeliveryStatus piece={p} channel={c} />
@@ -261,6 +368,7 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
     connections,
   } = useStudio();
   const [artReady, setArtReady] = useState(false);
+  const channelPanel = useId();
   const [programming, setProgramming] = useState(false);
   const [choices, chooseArt] = useState<Partial<Record<Channel, number>>>({});
   const assetIndex = (c: Channel) => choices[c] ?? defaultAsset(p, c);
@@ -285,6 +393,21 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
     .filter((e) => e.piece_id === p.id)
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
   const jobs = runs.filter((r) => r.piece_id === p.id);
+  const rules = (db.learnings ?? []).filter(
+    (rule) => rule.brand_id === p.brand_id,
+  );
+  const applied = p.applied_learning_ids ?? [];
+  const correction = reviews.find(
+    (e) =>
+      e.action === "changes_requested" &&
+      e.target_agent_key &&
+      e.comment.trim(),
+  );
+  const learned =
+    correction &&
+    (rules.some((rule) => rule.source_event_id === correction.id) ||
+      db.learned_events?.includes(correction.id));
+
   const owner =
     p.assigned_agent_key || (p.status === "published" ? "smm" : null);
   const assigned = db.agents.find((a) => a.key === owner);
@@ -341,16 +464,14 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
           : {}),
       },
       decision === "approved"
-        ? "Pieza aprobada. No se ha publicado."
+        ? "Aprobada sin programar."
         : decision === "rejected"
           ? "Pieza archivada."
           : "Cambios solicitados a " + roles[agent].toLowerCase() + ".",
     );
+    if (!demo) return;
     if (saved) close();
-    else
-      message(
-        "No se pudo guardar la decisión. Cierra la pieza y revisa su estado antes de reintentar.",
-      );
+    else message("No se guardó. Revisa el estado de la pieza.");
   }
   async function execute() {
     if (!owner) return;
@@ -361,7 +482,7 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
       p.status === "approved" &&
       (!scheduled_for || Date.parse(scheduled_for) <= Date.now())
     )
-      return message("Elige una fecha y hora futuras válidas de Tijuana.");
+      return message("Elige una hora futura de Tijuana.");
     const result = await act(
       {
         type: "dispatch",
@@ -370,9 +491,7 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
         piece_id: p.id,
         ...(scheduled_for ? { scheduled_for } : {}),
       },
-      demo
-        ? "Simulación completada. Revisa el nuevo estado en Pipeline."
-        : "Tarea completada con Gemini.",
+      demo ? "Simulación completada." : "Tarea completada con Gemini.",
     );
     if (result) close();
     else
@@ -387,13 +506,24 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
     );
   return (
     <Modal wide title={p.title} close={close}>
-      <div className="reviewGrid">
-        <section>
-          <div className="tabs mini">
+      <div className={"reviewGrid " + styles.layout}>
+        <section className={styles.previewColumn}>
+          <div
+            className={styles.channels}
+            role="tablist"
+            aria-label="Vista por canal"
+            onKeyDown={navigateTabs}
+          >
             {p.channels.map((c) => (
               <button
                 key={c}
-                className={channel === c ? "on" : ""}
+                type="button"
+                role="tab"
+                id={channelPanel + "-" + c}
+                aria-controls={channelPanel}
+                aria-selected={channel === c}
+                aria-label={channels[c]}
+                tabIndex={channel === c ? 0 : -1}
                 onClick={() => {
                   if (c !== channel) setArtReady(false);
                   tab(c);
@@ -402,26 +532,32 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
                 <span aria-hidden="true">
                   <Social c={c} />
                 </span>
-                {channels[c]}
+                <span className={styles.channelName}>{channels[c]}</span>
               </button>
             ))}
           </div>
-          <Preview
-            key={channel}
-            p={p}
-            c={channel}
-            onReady={setArtReady}
-            selected={assetIndex(channel)}
-            choose={(i) => {
-              if (i !== assetIndex(channel)) {
-                setArtReady(false);
-                chooseArt({ ...choices, [channel]: i });
-              }
-            }}
-            image={source(channel)}
-          />
+          <div
+            role="tabpanel"
+            id={channelPanel}
+            aria-labelledby={channelPanel + "-" + channel}
+          >
+            <Preview
+              key={channel}
+              p={p}
+              c={channel}
+              onReady={setArtReady}
+              selected={assetIndex(channel)}
+              choose={(i) => {
+                if (i !== assetIndex(channel)) {
+                  setArtReady(false);
+                  chooseArt({ ...choices, [channel]: i });
+                }
+              }}
+              image={source(channel)}
+            />
+          </div>
         </section>
-        <section className="stack">
+        <section className={styles.summary}>
           <div className="between">
             <StatusPill status={p.status} />
             <small>
@@ -448,10 +584,36 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
               )}
             </div>
           </div>
-          <div>
-            <h3>Objetivo</h3>
-            <p>{p.goal}</p>
-          </div>
+          {!!applied.length && (
+            <details className={styles.applied}>
+              <summary>
+                <BookOpen size={14} aria-hidden />
+                {applied.length === 1
+                  ? "1 regla aplicada"
+                  : applied.length + " reglas aplicadas"}
+                <ChevronDown size={14} aria-hidden />
+              </summary>
+              <ul>
+                {applied.map((id) => {
+                  const rule = rules.find((r) => r.id === id);
+                  if (!rule) return <li key={id}>Regla eliminada</li>;
+                  return (
+                    <li key={id}>
+                      <strong>
+                        {rule.learning_type === "do"
+                          ? "Aplicar"
+                          : rule.learning_type === "avoid"
+                            ? "Evitar"
+                            : "Ejemplo de referencia"}
+                        {!rule.is_active && " · En pausa"}
+                      </strong>
+                      <p>{rule.rule_text}</p>
+                    </li>
+                  );
+                })}
+              </ul>
+            </details>
+          )}
           {warning.length > 0 && (
             <div className="notice red">
               <strong>Revisa la guía de {brand.name} antes de aprobar.</strong>
@@ -462,59 +624,62 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
           )}
           {n8nTest && (
             <div className="notice">
-              Pieza de prueba. La aprobación y la publicación están bloqueadas.
-              {pending && " Rechaza la pieza para terminar el ensayo."}
+              Pieza de prueba. Solo se puede archivar.
             </div>
           )}
-          {p.is_sample ? (
+          {incompleteVideo && pending && !n8nTest && !p.is_sample && (
             <p className="notice">
-              Ejemplo de consulta. Las acciones están bloqueadas para proteger
-              las cuentas reales.
+              Solo se aprueban guion y portada. Falta el video final con logo.
             </p>
+          )}
+        </section>
+        <section
+          className={
+            styles.actions +
+            (pending && user.role === "supervisor" && !p.is_sample
+              ? " " + styles.sticky
+              : "")
+          }
+        >
+          {p.is_sample ? (
+            <p className="notice">Ejemplo de solo lectura.</p>
           ) : pending ? (
             user.role === "supervisor" ? (
               <div className="stack decisions">
-                {incompleteVideo && !n8nTest && (
-                  <p className="notice">
-                    Puedes aprobar el guion y la portada. Para programar se
-                    necesita el archivo final de video con el logo.
-                  </p>
-                )}
-                {!n8nTest && allowBuffer && (
-                  <button
-                    type="button"
-                    className="primary approve"
-                    disabled={busy || warning.length > 0 || !artReady}
-                    onClick={() => {
-                      problem("");
-                      setProgramming(true);
-                    }}
-                  >
-                    <CalendarCheck size={19} />
-                    Aprobar y programar
-                  </button>
-                )}
                 {!n8nTest && (
-                  <button
-                    className={allowBuffer ? "btn" : "primary approve"}
-                    disabled={busy || warning.length > 0 || !artReady}
-                    onClick={() => {
-                      problem("");
-                      decide("approved");
-                    }}
-                  >
-                    <CircleCheckBig size={19} />
-                    {incompleteVideo
-                      ? "Aprobar guion y portada"
-                      : allowBuffer
-                        ? "Solo aprobar"
-                        : "Aprobar pieza"}
-                  </button>
+                  <div className={styles.accept}>
+                    {allowBuffer && (
+                      <button
+                        type="button"
+                        className="primary approve"
+                        disabled={busy || warning.length > 0 || !artReady}
+                        onClick={() => {
+                          problem("");
+                          setProgramming(true);
+                        }}
+                      >
+                        <CalendarCheck size={19} />
+                        Aprobar y programar
+                      </button>
+                    )}
+                    <button
+                      className={allowBuffer ? "btn" : "primary approve"}
+                      disabled={busy || warning.length > 0 || !artReady}
+                      onClick={() => {
+                        problem("");
+                        decide("approved");
+                      }}
+                    >
+                      <CircleCheckBig size={19} />
+                      Aprobar
+                    </button>
+                  </div>
                 )}
-                <div className="flex gap-2">
+                <div className={styles.revise}>
                   {!n8nTest && (
                     <button
-                      className="btn flex-1"
+                      className="btn"
+                      disabled={busy}
                       onClick={() => {
                         problem("");
                         decide("changes_requested");
@@ -526,6 +691,7 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
                   )}
                   <button
                     className="danger"
+                    disabled={busy}
                     onClick={() => {
                       problem("");
                       decide("rejected");
@@ -538,8 +704,7 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
               </div>
             ) : (
               <div className="notice">
-                Solo el Director Creativo puede aprobar, pedir cambios o
-                rechazar esta pieza.
+                La decisión corresponde al Director Creativo.
               </div>
             )
           ) : (
@@ -552,7 +717,7 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
                 </h3>
                 {demo && brand.slug === "bravat" && p.status === "approved" && (
                   <label>
-                    Programar en horario de Tijuana
+                    Horario de Tijuana
                     <input
                       type="datetime-local"
                       value={date}
@@ -563,23 +728,23 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
                 {owner === "smm" && (!demo || brand.slug !== "bravat") ? (
                   <p>
                     {p.status === "published"
-                      ? "Consulta los resultados por canal."
+                      ? "Resultados por canal."
                       : brand.slug !== "bravat"
-                        ? "Grupo Corca se gestiona de forma manual. Copia el texto del canal desde la vista previa."
+                        ? "Publicación manual. Copia el texto por canal."
                         : running
-                          ? "Se está confirmando el envío. Revisa el historial antes de publicar por tu cuenta."
+                          ? "Confirmación en curso. Verifica antes de publicar."
                           : Object.keys(p.buffer_post_ids ?? {}).length
-                            ? "Abre cada canal para consultar la fecha de Buffer o copiar el texto de los canales manuales."
+                            ? "Consulta la programación en cada canal."
                             : p.buffer_selected_channels?.length
-                              ? "Consulta la actividad de agentes antes de publicar manualmente."
-                              : "Aprobada sin programar. Puedes copiar el texto de cada canal."}
+                              ? "Verifica los envíos antes de publicar."
+                              : "Aprobada sin programar."}
                   </p>
                 ) : scheduleDue ? (
                   <p>En espera de la hora programada.</p>
                 ) : running ? (
                   <p>Ejecución en curso.</p>
                 ) : !demo && !connections.gemini ? (
-                  <p>Configura la clave de Gemini para ejecutar la tarea.</p>
+                  <p>Falta la llave de Gemini.</p>
                 ) : (
                   <button
                     className="primary"
@@ -604,6 +769,8 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
               </div>
             )
           )}
+        </section>
+        <section className={styles.notes}>
           {p.status === "published" && (
             <div>
               {p.channels.map((c) => {
@@ -632,28 +799,43 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
               })}
             </div>
           )}
-          {p.cta && (
-            <div>
-              <h3>Llamado a la acción</h3>
-              <p>{p.cta}</p>
-            </div>
+          {(p.goal || p.cta || p.hooks_ab?.a) && (
+            <details>
+              <summary>
+                Objetivo y mensaje <ChevronDown size={16} aria-hidden />
+              </summary>
+              {p.goal && <p>{p.goal}</p>}
+              {p.cta && (
+                <div>
+                  <p>
+                    <strong>Llamado a la acción</strong> · {p.cta}
+                  </p>
+                </div>
+              )}
+              {p.hooks_ab?.a && (
+                <div>
+                  <p>
+                    <strong>Ganchos A/B</strong>
+                  </p>
+                  <p>A · {p.hooks_ab.a}</p>
+                  <p>B · {p.hooks_ab.b}</p>
+                </div>
+              )}
+            </details>
           )}
-          {p.hooks_ab?.a && (
-            <div>
-              <h3>Ganchos A/B</h3>
-              <p>A · {p.hooks_ab.a}</p>
-              <p>B · {p.hooks_ab.b}</p>
-            </div>
-          )}
-          <details open>
-            <summary>Guion y estructura</summary>
+          <details open={p.format === "reel_video"}>
+            <summary>
+              Guion <ChevronDown size={16} aria-hidden />
+            </summary>
             <p className="whitespace-pre-line">
-              {p.script || "Aún no se ha redactado el guion."}
+              {p.script || "Guion pendiente."}
             </p>
           </details>
           {Object.keys(p.brief || {}).length > 0 && (
             <details>
-              <summary>Brief de producción</summary>
+              <summary>
+                Brief <ChevronDown size={16} aria-hidden />
+              </summary>
               {Object.entries(p.brief).map(([k, v]) => (
                 <p key={k}>
                   <strong>{k}</strong> · {v}
@@ -661,37 +843,55 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
               ))}
             </details>
           )}
-          <div className="timeline">
-            <h3>
-              <History size={16} /> Historial de revisiones
-            </h3>
-            {reviews.length ? (
-              reviews.map((e) => (
-                <div key={e.id}>
-                  <strong>
-                    {stages[e.action]}{" "}
-                    {e.target_agent_key
-                      ? " · " + roles[e.target_agent_key]
-                      : ""}
-                  </strong>
-                  <small>
-                    {dateLabel(e.created_at, true, true)} ·{" "}
-                    {e.reviewer_id
-                      ? "Director Creativo"
-                      : demo || p.is_sample
-                        ? "Ejemplo"
-                        : "Sistema"}
-                  </small>
-                  <p>{e.comment}</p>
-                </div>
-              ))
-            ) : (
-              <p>Sin decisiones previas.</p>
-            )}
-          </div>
+          <details open={!!reviews.length}>
+            <summary>
+              <History size={15} aria-hidden /> Historial ({reviews.length}){" "}
+              <ChevronDown size={16} aria-hidden />
+            </summary>
+            <div className={styles.timeline}>
+              {reviews.length ? (
+                reviews.map((e) => (
+                  <div key={e.id}>
+                    <strong>
+                      {stages[e.action]}{" "}
+                      {e.target_agent_key
+                        ? " · " + roles[e.target_agent_key]
+                        : ""}
+                    </strong>
+                    <small>
+                      {dateLabel(e.created_at, true, true)} ·{" "}
+                      {e.reviewer_id
+                        ? "Director Creativo"
+                        : demo || p.is_sample
+                          ? "Ejemplo"
+                          : "Sistema"}
+                    </small>
+                    {e.comment && <p>{e.comment}</p>}
+                    {e.id === correction?.id &&
+                      e.target_agent_key &&
+                      (learned || db.pending_learning_events?.includes(e.id)) &&
+                      !p.is_sample && (
+                        <small className={styles.memory} role="status">
+                          <BookOpen size={14} aria-hidden />
+                          {learned
+                            ? "Guardado en la memoria de " +
+                              roles[e.target_agent_key]
+                            : "Aprendizaje pendiente"}
+                        </small>
+                      )}
+                  </div>
+                ))
+              ) : (
+                <p>Sin decisiones previas.</p>
+              )}
+            </div>
+          </details>
           {jobs.length > 0 && (
             <details>
-              <summary>Actividad de agentes ({jobs.length})</summary>
+              <summary>
+                Actividad de agentes ({jobs.length}){" "}
+                <ChevronDown size={16} aria-hidden />
+              </summary>
               {jobs.map((r) => (
                 <div key={r.id} className="logEntry">
                   <strong>
@@ -715,7 +915,6 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
             piece={p}
             source={source}
             close={() => setProgramming(false)}
-            accepted={close}
             approveOnly={() => {
               setProgramming(false);
               decide("approved");
@@ -737,34 +936,33 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
             <strong>{p.title}</strong>
             {decision === "changes_requested" ? (
               <label>
-                ¿Qué agente debe corregirlo?
-                <select
+                Agente responsable
+                <Dropdown
+                  label="Agente responsable"
                   value={agent}
-                  onChange={(e) => assign(e.target.value as AgentKey)}
-                >
-                  {db.agents
+                  onChange={(value) => assign(value as AgentKey)}
+                  options={db.agents
                     .filter((a) =>
                       demo
                         ? validAgent(a.key, p.format)
                         : !["researcher", "smm"].includes(a.key),
                     )
-                    .map((a) => (
-                      <option value={a.key} key={a.key} disabled={!a.is_active}>
-                        {a.name}
-                        {a.is_active ? "" : " · En pausa"}
-                      </option>
-                    ))}
-                </select>
+                    .map((a) => ({
+                      value: a.key,
+                      label: a.name + (a.is_active ? "" : " · En pausa"),
+                      disabled: !a.is_active,
+                    }))}
+                />
               </label>
             ) : decision === "approved" ? (
               <div className="notice">
                 <ShieldCheck size={19} />
                 {demo
-                  ? "Esta aprobación es simulada. No se enviará nada a redes."
-                  : "La pieza se guardará como aprobada. No se programará ni se enviará a ninguna red."}
+                  ? "Simulación sin envío a redes."
+                  : "La pieza quedará aprobada sin programar."}
               </div>
             ) : (
-              <p>La pieza quedará archivada con el motivo que indiques.</p>
+              <p>La pieza se archivará con tu motivo.</p>
             )}
             {decision === "approved" && p.video_url && (
               <label style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -774,8 +972,7 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
                   style={{ width: 18, height: 18 }}
                   onChange={(event) => checkVideo(event.target.checked)}
                 />
-                Verifiqué que el video original incluye el logo de {brand.name}{" "}
-                durante todas las escenas.
+                Confirmo el logo de {brand.name} en todas las escenas.
               </label>
             )}
             <label>
@@ -792,13 +989,15 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
               />
             </label>
             {error && <p className="red">{error}</p>}
-            <div className="flex justify-end gap-2">
+            <div className={styles.confirm}>
               <button className="btn" onClick={() => decide(null)}>
                 Cancelar
               </button>
               <button
                 disabled={
                   busy ||
+                  (decision === "changes_requested" &&
+                    !db.agents.some((a) => a.key === agent && a.is_active)) ||
                   (decision === "approved" &&
                     (warning.length > 0 ||
                       !artReady ||

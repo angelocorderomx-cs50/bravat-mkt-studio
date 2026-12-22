@@ -17,6 +17,7 @@
   height: auto;
   max-height: min(68vh, 620px);
   object-fit: contain;
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .controls,
 .pager,
@@ -27,6 +28,7 @@
   align-items: center;
 }
 .controls {
+  min-height: 58px;
   justify-content: space-between;
   flex-wrap: wrap;
   padding: 10px;

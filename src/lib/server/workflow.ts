@@ -1,3 +1,4 @@
+import { editMemory } from "./memory";
 import { checkProgram, scheduleApproved } from "./bufferStudio";
 import { logoReference } from "../logos";
 import { timingSafeEqual } from "node:crypto";
@@ -48,6 +49,11 @@ export async function mutate(
       "Solo el Director Creativo puede decidir sobre una pieza.",
     );
   const db = serviceDatabase();
+  if (action.type === "learning") {
+    if (role !== "admin" && role !== "supervisor")
+      throw new ApiError(403, "Acceso restringido.");
+    return editMemory(db, action);
+  }
   if (action.type === "dispatch")
     return runSelected(
       db,
@@ -59,7 +65,7 @@ export async function mutate(
   const producing =
     action.type === "convert" ||
     (action.type === "review" && action.action === "changes_requested");
-  if (producing) needModel();
+  if (action.type === "convert") needModel();
   if (
     action.type === "agent" &&
     action.key !== "smm" &&
