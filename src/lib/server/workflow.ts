@@ -43,11 +43,8 @@ export async function mutate(
   role: string,
   action: Action,
 ): Promise<Result> {
-  if (action.type === "review" && role !== "supervisor")
-    throw new ApiError(
-      403,
-      "Solo el Director Creativo puede decidir sobre una pieza.",
-    );
+  if (action.type === "review" && role !== "supervisor" && role !== "admin")
+    throw new ApiError(403, "Se requiere el perfil de Admin o Director.");
   const db = serviceDatabase();
   if (action.type === "learning") {
     if (role !== "admin" && role !== "supervisor")
@@ -78,7 +75,7 @@ export async function mutate(
       .from("content_pieces")
       .select("*")
       .eq("id", action.piece_id)
-      .eq("status", "pending_approval")
+      .eq("status", action.already_approved ? "approved" : "pending_approval")
       .eq("updated_at", action.expected_updated_at)
       .maybeSingle();
     if (current.error || !current.data)
@@ -112,6 +109,21 @@ export async function mutate(
         409,
         "Corrige la pieza antes de aprobarla. " + issues.join(" "),
       );
+    if (action.already_approved) {
+      if (!action.program)
+        throw new ApiError(400, "Selecciona la forma de envío.");
+      const checked = await db.rpc("studio_can_publish", {
+        p_id: piece.id,
+        p_version: action.expected_updated_at,
+      });
+      if (checked.error || checked.data !== true)
+        throw new ApiError(
+          409,
+          "Verifica la aprobación y los envíos existentes antes de publicar.",
+        );
+      // Una segunda persona puede programar la versión aprobada sin volver a acreditarse la decisión.
+      return scheduleApproved(db, userId, piece, currentBrand, action);
+    }
   }
   const { data, error } = await db.rpc("studio_action", {
     p_user_id: userId,

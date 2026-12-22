@@ -1,3 +1,5 @@
+import { visualReferences } from "./references";
+import { productionGrades, stageGrade, visualBrief } from "./quality";
 import { readMemory } from "./memory";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { day } from "../studio";
@@ -26,6 +28,8 @@ type Context = {
   deadline: number;
   invoked?: boolean;
   applied?: Set<string>;
+  trends?: Input["trends"];
+  visualHistory?: string[];
 };
 const media: Channel[] = ["gbp", "facebook", "instagram", "tiktok"];
 const dailyStages: AgentKey[] = ["researcher", "director", "creator", "copy"];
@@ -91,6 +95,63 @@ async function execute(
   );
   ctx.applied ??= new Set<string>();
   for (const id of ids) ctx.applied.add(id);
+  if (!ctx.trends) {
+    const result = await db
+      .from("trends")
+      .select("title,summary,created_at,brand_id,status,is_sample")
+      .eq("brand_id", brand.id)
+      .eq("is_sample", false)
+      .neq("status", "discarded")
+      .order("created_at", { ascending: false })
+      .limit(6);
+    check(result.error, "No se pudieron consultar las tendencias de la marca.");
+    ctx.trends = (result.data ?? [])
+      .filter(
+        (t) =>
+          t.brand_id === brand.id && !t.is_sample && t.status !== "discarded",
+      )
+      .map((t) => ({
+        title: t.title.slice(0, 140),
+        summary: t.summary.slice(0, 200),
+        date: t.created_at.slice(0, 10),
+      }));
+  }
+  const visualStage = key === "designer" || key === "director";
+  const references = visualStage ? await visualReferences(db, brand.id) : [];
+  const support =
+    key === "director"
+      ? "designer"
+      : key === "creator" && input.piece?.format === "reel_video"
+        ? "video"
+        : key === "copy"
+          ? "smm"
+          : null;
+  const helper = support
+    ? agents.find((a) => a.key === support && a.is_active)
+    : null;
+  let collaborator: Input["collaborator"];
+  if (helper) {
+    const extra =
+      helper.key === "smm"
+        ? undefined
+        : await readMemory(
+            db,
+            brand.id,
+            helper.key,
+            input.piece?.channels?.length ? input.piece.channels : media,
+            input.piece?.id,
+          );
+    const additional =
+      extra?.memory.reglas.filter((_, i) => !ids.includes(extra.ids[i])) ?? [];
+    if (extra)
+      for (const r of additional)
+        ctx.applied.add(extra.ids[extra.memory.reglas.indexOf(r)]);
+    collaborator = {
+      role: helper.name,
+      instructions: helper.system_prompt.slice(0, 1200),
+      rules: additional,
+    };
+  }
   const focus = lease ? editorialDay(brand, date) : null;
   const agent = !focus
     ? baseAgent
@@ -141,6 +202,8 @@ async function execute(
     const {
       model,
       output,
+      revision,
+      visual,
       duration_ms,
       tokens_input,
       tokens_output,
@@ -148,7 +211,15 @@ async function execute(
     } = await generateStage(
       agent,
       brand,
-      { ...input, date, memory },
+      {
+        ...input,
+        date,
+        memory,
+        trends: ctx.trends,
+        collaborator,
+        references,
+        visualHistory: visualStage ? ctx.visualHistory : undefined,
+      },
       async ({ model, duration_ms, error_message, nextModel }) => {
         const { error: attemptError } = await db.from("agent_runs").insert({
           ...identity,
@@ -164,6 +235,8 @@ async function execute(
       },
       ctx.deadline,
     );
+    const grade = stageGrade(key, brand, output, input.piece, revision, visual);
+    const art = visual ? visualBrief(brand, visual, references) : undefined;
     const { error: writeError } = await db
       .from("agent_runs")
       .update({
@@ -176,20 +249,22 @@ async function execute(
           ? { created_at: new Date(Date.now() - duration_ms).toISOString() }
           : {}),
         model_used: model,
-        output,
+        output: {
+          ...output,
+          revision,
+          evaluacion: grade,
+          ...(art ? { visual: art } : {}),
+        },
         status: "succeeded",
         output_stage: input.note ? "pending_approval" : stage[key],
-        output_preview: String(
-          output.title ??
-            output.script ??
-            output.cta ??
-            output.design_notes ??
-            "Ideas de contenido",
-        ).slice(0, 240),
+        output_preview: grade.preview,
       })
       .eq("id", run.id)
       .eq("status", "running");
     check(writeError, "No se pudo registrar el resultado de Gemini.");
+    if (art && key === "director")
+      output.brief = { ...(output.brief as Record<string, string>), ...art };
+    if (art && key === "designer") output.visual = art;
     return output;
   } catch (problem) {
     const usage =
@@ -224,11 +299,15 @@ async function execute(
 async function research(ctx: Context) {
   const { data, error } = await ctx.db
     .from("content_pieces")
-    .select("title")
+    .select("title,brief")
     .eq("brand_id", ctx.brand.id)
     .order("created_at", { ascending: false })
     .limit(14);
   check(error, "No se pudo consultar el historial de la marca.");
+  ctx.visualHistory = (data ?? [])
+    .slice(0, 4)
+    .map((p) => p.brief?.["Composición"])
+    .filter(Boolean);
   const output = await execute(ctx, "researcher", {
     recent: (data ?? []).map((p) => p.title),
   });
@@ -246,6 +325,49 @@ async function expand(ctx: Context, base: Partial<Piece>) {
   const copy = await execute(ctx, "copy", {
     piece: { ...base, script: String(script) },
   });
+  const draft = { ...base, script: String(script), ...copy } as Piece;
+  const grades = productionGrades(ctx.brand, draft);
+  const blockers = {
+    designer: grades.designer.pending.includes("estructura de carrusel")
+      ? "El carrusel no tiene láminas completas y legibles. Ajusta el guion antes de continuar."
+      : null,
+    video: null,
+    smm: grades.smm.pending.length
+      ? "Los textos requieren ajustes antes de revisión. " +
+        grades.smm.pending.join(", ") +
+        "."
+      : null,
+  };
+  const scores = (["designer", "video", "smm"] as const).flatMap((key) =>
+    ctx.agents.some((a) => a.key === key && a.is_active)
+      ? [
+          {
+            brand_id: ctx.brand.id,
+            piece_id: base.id ?? null,
+            requested_by: ctx.user,
+            daily_lease: ctx.lease ?? null,
+            status: blockers[key] ? "failed" : "succeeded",
+            error_message: blockers[key],
+            agent_key: key,
+            model_used: "Control local",
+            input_status: "copy_ready",
+            output_stage: "quality",
+            duration_ms: 0,
+            tokens_input: 0,
+            tokens_output: 0,
+            cost_usd: 0,
+            output: { evaluacion: grades[key] },
+            output_preview: grades[key].preview,
+          },
+        ]
+      : [],
+  );
+  if (scores.length) {
+    const { error } = await ctx.db.from("agent_runs").insert(scores);
+    check(error, "No se pudieron registrar los controles de producción.");
+  }
+  const blocked = blockers.designer ?? blockers.smm;
+  if (blocked) throw new ApiError(409, blocked);
   return { script: String(script), ...copy };
 }
 
@@ -424,6 +546,7 @@ export async function runSelected(
       brief: {
         ...piece.brief,
         "Indicaciones de diseño": String(result.design_notes),
+        ...(result.visual as Record<string, string>),
       },
     };
   } else if (key === "video" && piece.format !== "reel_video") {

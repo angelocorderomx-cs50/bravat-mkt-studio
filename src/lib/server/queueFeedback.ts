@@ -1,8 +1,24 @@
+import { reconcileDaily } from "./bufferStudio";
 import { after } from "next/server";
 import { processFeedback } from "./feedback";
 
 // La decisión ya está guardada. Si se agota la ventana, el cron retoma el trabajo pendiente.
 export function queueFeedback(started: number, pieceId?: string) {
+  if (!pieceId && process.env.BUFFER_API_KEY?.trim()) {
+    try {
+      after(async () => {
+        try {
+          await reconcileDaily();
+        } catch {
+          console.warn("Studio · Sigue pendiente la confirmación de Buffer.");
+        }
+      });
+    } catch {
+      console.warn(
+        "Studio · La próxima consulta del tablero verificará los envíos.",
+      );
+    }
+  }
   if (!process.env.GEMINI_API_KEY?.trim()) return;
   try {
     after(async () => {
