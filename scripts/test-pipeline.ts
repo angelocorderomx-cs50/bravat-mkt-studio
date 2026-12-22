@@ -15,7 +15,8 @@ const credentials = {
   NEXT_PUBLIC_SUPABASE_ANON_KEY: randomUUID(),
   SUPABASE_SERVICE_ROLE_KEY: randomUUID(),
   GEMINI_API_KEY: randomUUID(),
-  GEMINI_MODEL: "gemini-2.5-flash",
+  GEMINI_MODEL: "gemini-3.5-flash-lite",
+  GEMINI_FALLBACK_MODEL: "gemini-2.5-flash-lite",
   RESEND_API_KEY: randomUUID(),
   EMAIL_FROM: "Bravat MKT Studio <studio@example.com>",
   REVIEWER_EMAIL: "revision@example.com",
@@ -64,10 +65,12 @@ function stageOutput(
   };
 }
 
-type Attempt = Run & { daily_lease: string };
+type Attempt = Run & { daily_lease: string | null };
 async function test() {
   const previous = { ...process.env };
   const original = globalThis.fetch;
+  const realNow = Date.now;
+  const realTimer = globalThis.setTimeout;
   Object.assign(process.env, credentials);
   const jobs = new Map<string, string>();
   const runs = new Map<string, Attempt>();
@@ -76,7 +79,22 @@ async function test() {
     [];
   let correction: Partial<Piece> | undefined;
   let requests = 0;
-  let failFor = "";
+  const failures: number[] = [];
+  let clock = realNow();
+  let agentLookupMs = 0;
+  const waits: number[] = [];
+  const models: string[] = [];
+  const running = () =>
+    [...runs.values()].filter((r) => r.status === "running");
+  Date.now = () => clock;
+  globalThis.setTimeout = ((fn: () => void, delay = 0, ...args: unknown[]) => {
+    if (![4500, 8000, 16000, 32000].includes(delay))
+      return realTimer(fn, delay, ...args);
+    assert.equal(running().length, 1, "Bloqueo único durante cada espera");
+    waits.push(delay);
+    clock += delay;
+    queueMicrotask(fn);
+  }) as unknown as typeof setTimeout;
   const errors: unknown[] = [];
   globalThis.fetch = async (input, init) => {
     try {
@@ -92,12 +110,22 @@ async function test() {
         const context = JSON.parse(body.contents[0].parts[0].text);
         const brand = brands.find((b) => b.name === context.marca);
         assert.ok(brand);
-        if (brand.id === failFor)
-          return Response.json({ error: "cuota" }, { status: 429 });
+        const model = url.pathname.match(/models\/(.+):generateContent$/)?.[1];
+        assert.ok(model);
+        models.push(model);
+        assert.equal(running().length, 1);
+        assert.equal(running()[0].brand_id, brand.id);
+        clock += 25;
+        const status = failures.shift();
+        if (status)
+          return Response.json(
+            { error: { message: "Aviso de prueba" } },
+            { status },
+          );
         const fields = body.generationConfig.responseJsonSchema.properties;
         if (correction) {
           assert.equal(
-            context.correccion_de_la_supervisora,
+            context.correccion_del_director_creativo,
             correction.reviewer_notes,
           );
         } else if ("idea_index" in fields)
@@ -111,7 +139,7 @@ async function test() {
           candidates: [
             { finishReason: "STOP", content: { parts: [{ text }] } },
           ],
-          modelVersion: "gemini-3.5-flash-lite",
+          modelVersion: model,
           usageMetadata: { promptTokenCount: 1200, candidatesTokenCount: 900 },
         });
       }
@@ -139,8 +167,14 @@ async function test() {
           return Response.json(brands[0]);
         if (endpoint === "content_pieces" && correction)
           return Response.json(correction);
-        if (endpoint === "brands") return Response.json(brands);
-        if (endpoint === "agents") return Response.json(agents);
+        if (endpoint === "brands") {
+          assert.equal(url.searchParams.get("slug"), "eq.bravat");
+          return Response.json(brands.filter((b) => b.slug === "bravat"));
+        }
+        if (endpoint === "agents") {
+          clock += agentLookupMs;
+          return Response.json(agents);
+        }
         if (endpoint === "content_pieces" || endpoint === "studio_members")
           return Response.json([]);
       }
@@ -153,7 +187,20 @@ async function test() {
       }
       if (endpoint === "agent_runs" && method === "POST") {
         const id = randomUUID();
-        assert.equal(body.status, "running");
+        if (body.status === "running") {
+          assert.equal(running().length, 0);
+          assert.equal(body.model_used, credentials.GEMINI_MODEL);
+        } else {
+          assert.equal(body.status, "failed");
+          assert.equal(running().length, 1);
+          for (const key of [
+            "daily_lease",
+            "agent_key",
+            "piece_id",
+            "brand_id",
+          ] as const)
+            assert.equal(body[key], running()[0][key]);
+        }
         runs.set(id, { ...body, id });
         return Response.json({ id });
       }
@@ -161,6 +208,9 @@ async function test() {
         const id = url.searchParams.get("id")?.replace(/^eq\./, "") ?? "";
         const run = runs.get(id);
         assert.ok(run);
+        assert.equal(run.status, "running");
+        assert.equal(url.searchParams.get("status"), "eq.running");
+        assert.ok(!("fallbackStatus" in body));
         Object.assign(run, body);
         return Response.json({ id });
       }
@@ -184,7 +234,8 @@ async function test() {
       }
       if (endpoint === "rpc/finish_studio_day" && method === "POST") {
         const batch = [...runs.values()].filter(
-          (run) => run.daily_lease === body.p_lease,
+          (run) =>
+            run.daily_lease === body.p_lease && run.status === "succeeded",
         );
         assert.equal(jobs.get(body.p_brand + "/" + body.p_day), body.p_lease);
         assert.deepEqual(
@@ -223,16 +274,19 @@ async function test() {
   try {
     const cron = await runDaily(null);
     assert.deepEqual(errors, []);
-    assert.equal(cron.created, 2);
+    assert.equal(cron.created, 1);
     assert.equal(cron.failed, 0);
-    assert.equal(drafts.length, 2);
-    assert.equal(runs.size, 8);
-    assert.equal(requests, 8);
+    assert.equal(drafts.length, 1);
+    assert.equal(runs.size, 4);
+    assert.deepEqual(waits.splice(0), [4500, 4500, 4500]);
+    assert.deepEqual(models.splice(0), Array(4).fill(credentials.GEMINI_MODEL));
+    assert.ok([...runs.values()].every((run) => run.duration_ms === 25));
+    assert.equal(requests, 4);
     assert.equal(mail.length, 1);
     assert.deepEqual(mail[0].to, [credentials.REVIEWER_EMAIL]);
-    assert.match(mail[0].subject, /2 piezas/);
-    for (const brand of brands)
-      assert.ok(mail[0].html.includes(brand.name + " &lt;guía&gt;"));
+    assert.match(mail[0].subject, /1 pieza/);
+    assert.ok(mail[0].html.includes(brands[0].name + " &lt;guía&gt;"));
+    assert.ok(!mail[0].html.includes(brands[1].name + " &lt;guía&gt;"));
     for (const channel of [
       "Google Business Profile",
       "Facebook",
@@ -245,23 +299,75 @@ async function test() {
     const manual = await runDaily(randomUUID());
     assert.deepEqual(errors, []);
     assert.equal(manual.created, 0);
-    assert.equal(requests, 8);
+    assert.equal(requests, 4);
     assert.equal(mail.length, 1);
     jobs.clear();
-    failFor = brands[0].id;
-    const partial = await runDaily(null);
+    failures.push(503, 503, 503, 503);
+    await assert.rejects(runDaily(null), /Bravat · HTTP 503: Aviso de prueba/);
     assert.deepEqual(errors, []);
-    assert.equal(partial.created, 1);
-    assert.equal(partial.failed, 1);
-    assert.equal(mail.length, 2);
-    assert.ok(!mail[1].text.includes(brands[0].name + " <guía>"));
-    failFor = "";
+    assert.equal(mail.length, 1);
+    assert.equal(jobs.size, 0);
+    assert.deepEqual(waits.splice(0), [8000, 16000, 32000]);
+    assert.deepEqual(models.splice(0), Array(4).fill(credentials.GEMINI_MODEL));
+    const exhausted = [...runs.values()].slice(4);
+    assert.equal(exhausted.length, 4);
+    assert.ok(
+      exhausted.every(
+        (run) =>
+          run.status === "failed" &&
+          run.duration_ms === 25 &&
+          run.model_used === credentials.GEMINI_MODEL &&
+          run.error_message === "HTTP 503: Aviso de prueba" &&
+          run.daily_lease === exhausted[0].daily_lease,
+      ),
+    );
     delete process.env.RESEND_API_KEY;
+    failures.push(429, 429, 429, 429);
     const retry = await runDaily(randomUUID());
     assert.deepEqual(errors, []);
     assert.equal(retry.created, 1);
     assert.equal(retry.failed, 0);
-    assert.equal(mail.length, 2);
+    assert.equal(mail.length, 1);
+    assert.deepEqual(
+      waits.splice(0),
+      [8000, 16000, 32000, 4500, 4500, 4500, 4500],
+    );
+    assert.deepEqual(models.splice(0), [
+      ...Array(4).fill(credentials.GEMINI_MODEL),
+      credentials.GEMINI_FALLBACK_MODEL,
+      ...Array(3).fill(credentials.GEMINI_MODEL),
+    ]);
+    const recovered = [...runs.values()].slice(8);
+    assert.equal(recovered.length, 8);
+    assert.ok(
+      recovered.every(
+        (run) =>
+          run.daily_lease === recovered[0].daily_lease &&
+          run.duration_ms === 25,
+      ),
+    );
+    const fallback = recovered.filter(
+      (run) => run.agent_key === "researcher" && run.status === "succeeded",
+    );
+    assert.equal(fallback.length, 1);
+    assert.equal(fallback[0].model_used, credentials.GEMINI_FALLBACK_MODEL);
+    const attempts = recovered.filter((run) => run.status === "failed");
+    assert.equal(attempts.length, 4);
+    assert.ok(
+      attempts.every(
+        (run) =>
+          run.model_used === credentials.GEMINI_MODEL &&
+          run.error_message === "HTTP 429: Aviso de prueba",
+      ),
+    );
+    jobs.clear();
+    // El plazo se mide desde la entrada, incluidos los accesos a la base de datos.
+    agentLookupMs = 280_500;
+    await assert.rejects(runDaily(null), /agotó el tiempo/);
+    assert.deepEqual(models.splice(0), [credentials.GEMINI_MODEL]);
+    assert.equal(jobs.size, 0);
+    assert.equal(waits.length, 0);
+    agentLookupMs = 0;
     // Con cada nota solo debe ejecutarse el agente solicitado, sin pasar al siguiente.
     const db = serviceDatabase();
     const user = randomUUID();
@@ -295,6 +401,40 @@ async function test() {
       );
       assert.equal(requests, before + 1);
     }
+    assert.equal(waits.length, 0);
+    const id = randomUUID();
+    correction = {
+      id,
+      brand_id: brands[0].id,
+      assigned_agent_key: "director",
+      status: "idea",
+      updated_at: new Date().toISOString(),
+      channels: ["gbp", "instagram", "facebook", "tiktok"],
+    };
+    // Los reintentos de una conversión también respetan el mismo límite global.
+    agentLookupMs = 275_000;
+    failures.push(429);
+    await assert.rejects(
+      runSelected(db, user, brands[0].id, "director", id),
+      /HTTP 429/,
+    );
+    assert.equal(waits.length, 0);
+    assert.equal(correction.status, "idea");
+    agentLookupMs = 0;
+    const beforeConversion = runs.size;
+    await runSelected(db, user, brands[0].id, "director", id);
+    assert.deepEqual(errors, []);
+    assert.equal(correction.status, "pending_approval");
+    assert.deepEqual(waits.splice(0), [4500, 4500]);
+    assert.deepEqual(
+      [...runs.values()].slice(beforeConversion).map((r) => r.agent_key),
+      steps.slice(1),
+    );
+    assert.equal(running().length, 0);
+    assert.equal(requests, runs.size);
+    console.log(
+      "✓ Secuencia de agentes, límites de tiempo y registro de cada intento de Gemini con reloj simulado.",
+    );
     await assert.rejects(
       runSelected(db, user, brands[0].id, "smm", randomUUID()),
       /publicación/,
@@ -303,10 +443,12 @@ async function test() {
       "✓ Cinco correcciones dirigidas. Sin dobles ejecuciones ni publicación automática.",
     );
     console.log(
-      "✓ Flujo completo sin red. Dos marcas, ocho ejecuciones, un aviso, bloqueo de duplicados y recuperación parcial sin Resend.",
+      "✓ Flujo completo sin red. Solo Bravat, cuatro ejecuciones, un aviso, bloqueo de duplicados y recuperación sin Resend.",
     );
   } finally {
     globalThis.fetch = original;
+    globalThis.setTimeout = realTimer;
+    Date.now = realNow;
     for (const key of Object.keys(credentials)) {
       if (previous[key] === undefined) delete process.env[key];
       else process.env[key] = previous[key];

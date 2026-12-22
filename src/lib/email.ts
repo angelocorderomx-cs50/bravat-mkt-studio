@@ -18,7 +18,7 @@ const names = new Map([
 ]);
 
 // La prueba siempre va al buzón de Vercel. Para los avisos reales, solo la
-// preferencia explícita de la supervisora puede sustituir ese destino.
+// preferencia explícita del Director Creativo puede sustituir ese destino.
 async function reviewAddress(test: boolean) {
   const fallback = process.env.REVIEWER_EMAIL?.trim();
   if (
@@ -162,7 +162,7 @@ export async function sendReviewEmail(
     destination = await reviewAddress(test);
   } catch {
     return failed(
-      "No se pudo verificar el correo de la supervisora en Supabase.",
+      "No se pudo verificar el correo del Director Creativo en Supabase.",
     );
   }
   const to = address.safeParse(destination);
@@ -170,7 +170,7 @@ export async function sendReviewEmail(
     return failed(
       test
         ? "Configura REVIEWER_EMAIL con el correo de prueba."
-        : "Revisa el correo para avisos de la supervisora o configura REVIEWER_EMAIL.",
+        : "Revisa el correo para avisos del Director Creativo o configura REVIEWER_EMAIL.",
     );
 
   // Un mismo lote debe producir el mismo cuerpo y la misma clave al reintentar.

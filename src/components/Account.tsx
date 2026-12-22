@@ -92,7 +92,7 @@ export function Account() {
       <div className="mg-line">
         <strong className="mg-account">{user.email}</strong>
         <span className="mg-tag mg-running">
-          {user.role === "supervisor" ? "Supervisora" : "Administrador"}
+          {user.role === "supervisor" ? "Director Creativo" : "Administrador"}
         </span>
       </div>
       <div className="mg-account-actions">
@@ -119,7 +119,7 @@ export function Account() {
         </button>
       </div>
       <small>
-        Solo la supervisora puede aprobar contenido para su publicación.
+        Solo el Director Creativo puede aprobar contenido para su publicación.
       </small>
       {field && (
         <Modal title={titles[field]} close={close}>
@@ -161,7 +161,7 @@ export function Account() {
                     ? "Confirma el cambio desde tu correo actual y el nuevo. Conservas tu rol y tu historial."
                     : user.role === "supervisor"
                       ? "Las nuevas piezas se avisarán a este correo cuando Resend esté activo. Tu correo de acceso seguirá igual."
-                      : "Esta preferencia personal no modifica el destino de la supervisora ni el correo de acceso."}
+                      : "Esta preferencia personal no modifica el destino del Director Creativo ni el correo de acceso."}
                 </p>
                 <label>
                   {field === "email"

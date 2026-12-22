@@ -88,7 +88,7 @@ async function test() {
   assert.equal((await receive(request({ ...callback, output: { script: "0".repeat(140000) } }))).status, 413);
   assert.equal((await dispatch(request({ ...instruction, agent_key: "designer" }))).status, 403);
   assert.equal((await dispatch(request({ ...instruction, scheduled_for: new Date().toISOString() }))).status, 403);
-  await assert.rejects(() => mutate(user, "admin", review), /supervisora/);
+  await assert.rejects(() => mutate(user, "admin", review), /Director Creativo/);
   assert.equal(actionBody.safeParse(review).success, true);
   assert.equal(actionBody.safeParse({ ...review, action: "rejected" }).success, false);
   assert.equal(actionBody.safeParse({ ...review, action: "changes_requested", comment: "Corregir.", target_agent_key: "smm" }).success, false);

@@ -1,4 +1,6 @@
 import { BrandedArt } from "./BrandedArt";
+import { DeliveryStatus, ScheduleOptions } from "./ScheduleOptions";
+import { postText } from "../lib/postText";
 import { logoUrl } from "../lib/logos";
 import { brandIssues } from "../lib/brandRules";
 import { useState } from "react";
@@ -11,6 +13,7 @@ import {
   History,
   Play,
   CalendarDays,
+  CalendarCheck,
   ChevronRight,
   Image as Picture,
   ShieldCheck,
@@ -55,7 +58,11 @@ export function InboxPage() {
     <>
       <Heading
         title="Aprobaciones"
-        sub="Revisa cada publicación antes de enviarla al responsable de redes."
+        sub={
+          brand.slug === "bravat"
+            ? "Revisa el contenido y elige si quieres programarlo en Buffer."
+            : "Revisa el contenido de Grupo Corca para su publicación manual."
+        }
       >
         <select
           className="shrink"
@@ -91,6 +98,7 @@ export function InboxPage() {
             "pending_approval",
             "changes_requested",
             "approved",
+            "scheduled",
             "rejected",
             "all",
           ] as const
@@ -134,43 +142,44 @@ export function InboxPage() {
     </>
   );
 }
+function defaultAsset(p: Piece, c: Channel) {
+  const ratio =
+    p.format === "reel_video" || c === "tiktok"
+      ? "9:16"
+      : c === "instagram"
+        ? "4:5"
+        : "1:1";
+  return Math.max(
+    0,
+    (p.design_assets || []).findIndex((a) => a.ratio === ratio),
+  );
+}
+
 function Preview({
   p,
   c,
+  selected,
+  choose,
+  image,
   onReady,
 }: {
   p: Piece;
   c: Channel;
+  selected: number;
+  choose: (index: number) => void;
+  image?: string;
   onReady: (ready: boolean) => void;
 }) {
   const { brand } = useStudio();
   const assets = p.design_assets || [];
   const mark = logoUrl(brand, p);
-  const [selected, choose] = useState(
-    Math.max(
-      0,
-      assets.findIndex(
-        (a) =>
-          a.ratio ===
-          (p.format === "reel_video" || c === "tiktok"
-            ? "9:16"
-            : c === "instagram"
-              ? "4:5"
-              : "1:1"),
-      ),
-    ),
-  );
-  const media = link(p.video_url),
-    image = artwork(assets[selected]?.url ?? p.video_thumbnail_url);
+  const media = link(p.video_url);
   const player = media && /\.(mp4|mov|webm)(\?|$)/i.test(media);
   const content = (
     <div className="caption">
       <p>
-        {p.copy_by_channel?.[c] ||
-          "El texto de este canal aún está en producción."}
+        {postText(p, c) || "El texto de este canal aún está en producción."}
       </p>
-      {p.cta && !p.copy_by_channel?.[c]?.includes(p.cta) && <p>{p.cta}</p>}
-      <span>{p.hashtags?.join(" ")}</span>
     </div>
   );
   const first = c === "facebook" || c === "gbp";
@@ -217,6 +226,7 @@ function Preview({
         </small>
       )}
       {!first && content}
+      <DeliveryStatus piece={p} channel={c} />
       {assets.length > 0 && (
         <div className="artChoices">
           <Picture size={16} />
@@ -251,6 +261,19 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
     connections,
   } = useStudio();
   const [artReady, setArtReady] = useState(false);
+  const [programming, setProgramming] = useState(false);
+  const [choices, chooseArt] = useState<Partial<Record<Channel, number>>>({});
+  const assetIndex = (c: Channel) => choices[c] ?? defaultAsset(p, c);
+  const source = (c: Channel) =>
+    artwork(p.design_assets?.[assetIndex(c)]?.url ?? p.video_thumbnail_url);
+  const incompleteVideo = p.format === "reel_video" && !link(p.video_url);
+  const allowBuffer =
+    brand.slug === "bravat" &&
+    p.brand_id === brand.id &&
+    brand.active &&
+    !demo &&
+    !incompleteVideo &&
+    !Object.keys(p.buffer_post_ids ?? {}).length;
   const [videoChecked, checkVideo] = useState(false);
   const [channel, tab] = useState<Channel>(p.channels[0]),
     [decision, decide] = useState<Decision | null>(null);
@@ -331,7 +354,8 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
   }
   async function execute() {
     if (!owner) return;
-    if (n8nTest && owner === "smm") return;
+    if (owner === "smm" && (n8nTest || !demo || brand.slug !== "bravat"))
+      return;
     const scheduled_for = date ? instant(date) : null;
     if (
       p.status === "approved" &&
@@ -382,7 +406,20 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
               </button>
             ))}
           </div>
-          <Preview key={channel} p={p} c={channel} onReady={setArtReady} />
+          <Preview
+            key={channel}
+            p={p}
+            c={channel}
+            onReady={setArtReady}
+            selected={assetIndex(channel)}
+            choose={(i) => {
+              if (i !== assetIndex(channel)) {
+                setArtReady(false);
+                chooseArt({ ...choices, [channel]: i });
+              }
+            }}
+            image={source(channel)}
+          />
         </section>
         <section className="stack">
           <div className="between">
@@ -437,17 +474,41 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
           ) : pending ? (
             user.role === "supervisor" ? (
               <div className="stack decisions">
+                {incompleteVideo && !n8nTest && (
+                  <p className="notice">
+                    Puedes aprobar el guion y la portada. Para programar se
+                    necesita el archivo final de video con el logo.
+                  </p>
+                )}
+                {!n8nTest && allowBuffer && (
+                  <button
+                    type="button"
+                    className="primary approve"
+                    disabled={busy || warning.length > 0 || !artReady}
+                    onClick={() => {
+                      problem("");
+                      setProgramming(true);
+                    }}
+                  >
+                    <CalendarCheck size={19} />
+                    Aprobar y programar
+                  </button>
+                )}
                 {!n8nTest && (
                   <button
-                    className="primary approve"
-                    disabled={warning.length > 0 || !artReady}
+                    className={allowBuffer ? "btn" : "primary approve"}
+                    disabled={busy || warning.length > 0 || !artReady}
                     onClick={() => {
                       problem("");
                       decide("approved");
                     }}
                   >
                     <CircleCheckBig size={19} />
-                    Aprobar pieza
+                    {incompleteVideo
+                      ? "Aprobar guion y portada"
+                      : allowBuffer
+                        ? "Solo aprobar"
+                        : "Aprobar pieza"}
                   </button>
                 )}
                 <div className="flex gap-2">
@@ -477,7 +538,8 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
               </div>
             ) : (
               <div className="notice">
-                Solo la supervisora puede tomar la decisión.
+                Solo el Director Creativo puede aprobar, pedir cambios o
+                rechazar esta pieza.
               </div>
             )
           ) : (
@@ -488,7 +550,7 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
                   {assigned?.name}
                   {!assigned?.is_active && " · En pausa"}
                 </h3>
-                {demo && p.status === "approved" && (
+                {demo && brand.slug === "bravat" && p.status === "approved" && (
                   <label>
                     Programar en horario de Tijuana
                     <input
@@ -498,15 +560,24 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
                     />
                   </label>
                 )}
-                {scheduleDue ? (
+                {owner === "smm" && (!demo || brand.slug !== "bravat") ? (
+                  <p>
+                    {p.status === "published"
+                      ? "Consulta los resultados por canal."
+                      : brand.slug !== "bravat"
+                        ? "Grupo Corca se gestiona de forma manual. Copia el texto del canal desde la vista previa."
+                        : running
+                          ? "Se está confirmando el envío. Revisa el historial antes de publicar por tu cuenta."
+                          : Object.keys(p.buffer_post_ids ?? {}).length
+                            ? "Abre cada canal para consultar la fecha de Buffer o copiar el texto de los canales manuales."
+                            : p.buffer_selected_channels?.length
+                              ? "Consulta la actividad de agentes antes de publicar manualmente."
+                              : "Aprobada sin programar. Puedes copiar el texto de cada canal."}
+                  </p>
+                ) : scheduleDue ? (
                   <p>En espera de la hora programada.</p>
                 ) : running ? (
                   <p>Ejecución en curso.</p>
-                ) : !demo && owner === "smm" ? (
-                  <p>
-                    La publicación automática está desactivada. La aprobación
-                    queda en el historial.
-                  </p>
                 ) : !demo && !connections.gemini ? (
                   <p>Configura la clave de Gemini para ejecutar la tarea.</p>
                 ) : (
@@ -606,7 +677,7 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
                   <small>
                     {dateLabel(e.created_at, true, true)} ·{" "}
                     {e.reviewer_id
-                      ? "Supervisora"
+                      ? "Director Creativo"
                       : demo || p.is_sample
                         ? "Ejemplo"
                         : "Sistema"}
@@ -634,6 +705,23 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
           )}
         </section>
       </div>
+      {programming &&
+        allowBuffer &&
+        !n8nTest &&
+        pending &&
+        !p.is_sample &&
+        user.role === "supervisor" && (
+          <ScheduleOptions
+            piece={p}
+            source={source}
+            close={() => setProgramming(false)}
+            accepted={close}
+            approveOnly={() => {
+              setProgramming(false);
+              decide("approved");
+            }}
+          />
+        )}
       {decision && (!n8nTest || decision === "rejected") && (
         <Modal
           title={
@@ -673,9 +761,7 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
                 <ShieldCheck size={19} />
                 {demo
                   ? "Esta aprobación es simulada. No se enviará nada a redes."
-                  : "Esta decisión autoriza al responsable de redes a programar y publicar la pieza en " +
-                    p.channels.map((c) => channels[c]).join(", ") +
-                    "."}
+                  : "La pieza se guardará como aprobada. No se programará ni se enviará a ninguna red."}
               </div>
             ) : (
               <p>La pieza quedará archivada con el motivo que indiques.</p>

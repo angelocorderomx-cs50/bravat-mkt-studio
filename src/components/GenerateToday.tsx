@@ -19,18 +19,21 @@ function markRunning(value: boolean) {
 }
 
 export function GenerateToday() {
-  const { demo, busy, connections, notify, refresh } = useStudio();
+  const { brand, demo, busy, connections, notify, refresh } = useStudio();
   const generating = useSyncExternalStore(
     subscribe,
     () => running,
     () => false,
   );
   const hintId = useId();
-  const hint = demo
-    ? "Simulación · La generación con IA está desactivada."
-    : !connections.gemini
-      ? "Agrega GEMINI_API_KEY en Vercel y vuelve a desplegar."
-      : "";
+  const hint =
+    brand.slug !== "bravat"
+      ? "Generación diaria en pausa. Selecciona Bravat para generar."
+      : demo
+        ? "Simulación · La generación con IA está desactivada."
+        : !connections.gemini
+          ? "Agrega GEMINI_API_KEY en Vercel y vuelve a desplegar."
+          : "";
 
   async function generate() {
     if (running || busy || hint) return;
@@ -80,9 +83,7 @@ export function GenerateToday() {
         ) : (
           <Sparkles size={17} />
         )}
-        {generating
-          ? "Generando para ambas marcas…"
-          : "Generar piezas de hoy ahora"}
+        {generating ? "Generando para Bravat…" : "Generar piezas de hoy ahora"}
       </button>
       {hint && <small id={hintId}>{hint}</small>}
     </div>

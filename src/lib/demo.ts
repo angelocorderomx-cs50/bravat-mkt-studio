@@ -72,7 +72,7 @@ export function simulate(
       p.updated_at !== a.expected_updated_at
     )
       fail(
-        "La decisión requiere una versión vigente y el perfil de supervisora.",
+        "La decisión requiere una versión vigente y el perfil de Director Creativo.",
       );
     if (a.action !== "approved" && !a.comment.trim())
       fail("Agrega una nota antes de continuar.");

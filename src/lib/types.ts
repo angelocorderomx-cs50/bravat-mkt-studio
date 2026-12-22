@@ -1,4 +1,16 @@
 export type Channel = "gbp" | "facebook" | "instagram" | "tiktok";
+export type BufferNetwork =
+  "google_business" | "facebook" | "instagram" | "tiktok";
+export type BufferConnection = {
+  channel_id: string;
+  organization_id: string;
+  organization_name: string;
+  display_name: string;
+  network: BufferNetwork;
+  status: "connected" | "disconnected";
+  brand_id: string | null;
+  enabled: boolean;
+};
 export type AgentKey =
   "researcher" | "director" | "creator" | "copy" | "designer" | "video" | "smm";
 export type Status =
@@ -54,6 +66,9 @@ export type Trend = {
 };
 export type Asset = { url: string; ratio: string; label: string };
 export type Piece = {
+  buffer_post_ids?: Partial<Record<Channel, string>>;
+  buffer_due_at?: Partial<Record<Channel, string | null>>;
+  buffer_selected_channels?: Channel[] | null;
   logo_path?: string | null;
   logo_url?: string | null;
   is_sample?: boolean;
@@ -135,8 +150,13 @@ export type StudioData = {
 };
 export type User = { email: string; role: "admin" | "supervisor" };
 export type Connections = {
-  gemini: boolean; model: string; cron: boolean; resend: boolean;
-  emailReady: boolean; storage: string; publisher: string;
+  gemini: boolean;
+  model: string;
+  cron: boolean;
+  resend: boolean;
+  emailReady: boolean;
+  storage: string;
+  publisher: string;
 };
 export type Action =
   | {
@@ -147,6 +167,11 @@ export type Action =
       comment: string;
       expected_updated_at: string;
       video_logo_confirmed?: boolean;
+      program?: boolean;
+      channels?: Channel[];
+      scheduled_for?: string | null;
+      buffer_assets?: Partial<Record<Channel, string[]>>;
+      buffer_targets?: Partial<Record<Channel, string>>;
     }
   | {
       type: "convert";
