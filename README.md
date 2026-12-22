@@ -59,3 +59,9 @@ Usa Node 22.13 o posterior. La demostración local funciona sin llaves. Las prue
 ## Integración opcional
 
 [La interfaz para servicios externos](docs/integracion-opcional.md) está desactivada por defecto. El proceso diario y las revisiones funcionan sin configurarla.
+
+## Logo de las publicaciones
+
+En **Guía de marca**, elige Bravat o Grupo Corca y revisa el logo activo. Administración puede seleccionar y guardar un PNG, WebP o JPG de hasta 2 MB que se distinga sobre blanco. Se recomienda PNG transparente. Cada reemplazo se guarda en el espacio privado de la marca. La aprobación conserva el archivo de esa versión. El logo general de la aplicación continúa siendo el de Bravat.
+
+Abre una pieza en **Aprobaciones** y elige el canal. Cada lámina se descarga por separado con **Descargar PNG**. Studio integra el logo de la marca en la imagen que se descarga. Los carruseles de texto usan la estructura «Lámina 1. Texto: … Indicación visual: …». Para videos se genera una portada. El editor de video debe incorporar el logo al archivo original y la supervisora debe comprobarlo al aprobar. No hay publicación automática en redes.
