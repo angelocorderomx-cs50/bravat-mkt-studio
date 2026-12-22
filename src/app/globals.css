@@ -1478,6 +1478,27 @@ dialog[open].leaving::backdrop {
     height: 18px;
   }
 }
+@media (max-width: 366px) {
+  header {
+    padding-inline: 3px;
+    gap: 2px;
+  }
+  header .spacer {
+    display: none;
+  }
+  header .brandSwitch {
+    margin-right: auto;
+  }
+  header .brandWordmark {
+    height: 15px;
+  }
+  header .drawer {
+    width: 32px;
+  }
+  header .profile {
+    padding-inline: 2px;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
