@@ -1,0 +1,19 @@
+import { actionBody } from "../../../lib/server/contracts";
+import { studioData } from "../../../lib/server/data";
+import { endpoint, readBody } from "../../../lib/server/http";
+import { authorized } from "../../../lib/server/session";
+import { configuration, mutate } from "../../../lib/server/workflow";
+
+export function GET(request: Request) {
+  return endpoint(request, async () => {
+    const { db, user } = await authorized();
+    return { data: await studioData(db), user, connections: configuration() };
+  });
+}
+
+export function POST(request: Request) {
+  return endpoint(request, async () => {
+    const { id, user } = await authorized();
+    return mutate(id, user.role, await readBody(request, actionBody));
+  });
+}

@@ -1,0 +1,663 @@
+import { useState } from "react";
+import {
+  Check,
+  CircleCheckBig,
+  MessageSquareText,
+  Archive,
+  ArrowUpRight,
+  ExternalLink,
+  History,
+  Play,
+  CalendarDays,
+  ChevronRight,
+  Image as Picture,
+  ShieldCheck,
+  RefreshCw,
+} from "lucide-react";
+import {
+  useStudio,
+  Heading,
+  Modal,
+  Social,
+  Networks,
+  StatusPill,
+  Empty,
+  Cover,
+  TargetDate,
+  Logo,
+} from "./ui";
+import {
+  artwork,
+  channels,
+  dateLabel,
+  formats,
+  instant,
+  keys,
+  link,
+  roles,
+  stages,
+  timeOf,
+  validAgent,
+} from "../lib/studio";
+import type { AgentKey, Channel, Piece, Status } from "../lib/types";
+export function InboxPage() {
+  const { pending, pieces, open, brand, db, switchBrand } = useStudio();
+  const [status, filter] = useState<Status | "all">("pending_approval"),
+    [channel, filterChannel] = useState<Channel | "">("");
+  const list = (
+    status === "pending_approval"
+      ? pending
+      : pieces.filter((p) => status === "all" || p.status === status)
+  ).filter((p) => !channel || p.channels.includes(channel));
+  return (
+    <>
+      <Heading
+        title="Aprobaciones"
+        sub="Revisa cada publicación antes de enviarla al responsable de redes."
+      >
+        <select
+          className="shrink"
+          aria-label="Marca"
+          value={brand.id}
+          onChange={(e) => switchBrand(e.target.value)}
+        >
+          {db.brands
+            .filter((b) => b.active)
+            .map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+        </select>
+        <select
+          className="shrink"
+          aria-label="Canal"
+          value={channel}
+          onChange={(e) => filterChannel(e.target.value as Channel | "")}
+        >
+          <option value="">Todos los canales</option>
+          {keys.map((c) => (
+            <option value={c} key={c}>
+              {channels[c]}
+            </option>
+          ))}
+        </select>
+      </Heading>
+      <div className="tabs">
+        {(
+          [
+            "pending_approval",
+            "changes_requested",
+            "approved",
+            "rejected",
+            "all",
+          ] as const
+        ).map((s) => (
+          <button
+            key={s}
+            className={s === status ? "on" : ""}
+            onClick={() => filter(s)}
+          >
+            {s === "all" ? "Todas las piezas" : stages[s]}{" "}
+            <span>
+              {s === "all"
+                ? pieces.length
+                : pieces.filter((p) => p.status === s).length}
+            </span>
+          </button>
+        ))}
+      </div>
+      <section className="card inbox">
+        {list.map((p) => (
+          <button className="listRow" key={p.id} onClick={() => open(p)}>
+            <Cover p={p} />
+            <div className="grow">
+              <strong>{p.title}</strong>
+              <small>
+                {formats[p.format]} · {p.pillar} · {p.revision_count}{" "}
+                {p.revision_count === 1 ? "revisión" : "revisiones"}
+              </small>
+            </div>
+            <Networks list={p.channels} />
+            <span className="inboxDate">
+              <CalendarDays size={15} />
+              <TargetDate p={p} />
+            </span>
+            <StatusPill status={p.status} />
+            <ChevronRight size={18} />
+          </button>
+        ))}
+        {!list.length && <Empty>No hay piezas con estos filtros.</Empty>}
+      </section>
+    </>
+  );
+}
+function Preview({ p, c }: { p: Piece; c: Channel }) {
+  const { brand } = useStudio();
+  const assets = p.design_assets || [];
+  const [selected, choose] = useState(
+    Math.max(
+      0,
+      assets.findIndex(
+        (a) =>
+          a.ratio ===
+          (p.format === "reel_video" || c === "tiktok"
+            ? "9:16"
+            : c === "instagram"
+              ? "4:5"
+              : "1:1"),
+      ),
+    ),
+  );
+  const media = link(p.video_url),
+    image = artwork(assets[selected]?.url ?? p.video_thumbnail_url);
+  const player = media && /\.(mp4|mov|webm)(\?|$)/i.test(media);
+  const content = (
+    <div className="caption">
+      <p>
+        {p.copy_by_channel?.[c] ||
+          "El texto de este canal aún está en producción."}
+      </p>
+      {p.cta && !p.copy_by_channel?.[c]?.includes(p.cta) && <p>{p.cta}</p>}
+      <span>{p.hashtags?.join(" ")}</span>
+    </div>
+  );
+  const first = c === "facebook" || c === "gbp";
+  return (
+    <div className={"preview feed-" + c}>
+      <div className="profileBar">
+        <Logo small corca={brand.slug === "grupo-corca"} />
+        <strong>{brand.name}</strong>
+        <Social c={c} />
+      </div>
+      {first && content}
+      {player ? (
+        <video
+          controls
+          preload="metadata"
+          poster={artwork(p.video_thumbnail_url)}
+          src={media}
+        />
+      ) : image ? (
+        <div
+          className="previewImage"
+          style={{
+            backgroundImage: 'url("' + encodeURI(image) + '")',
+            aspectRatio: assets[selected]?.ratio?.replace(":", "/") || "9 / 16",
+          }}
+          role="img"
+          aria-label={assets[selected]?.label || "Portada de video"}
+        />
+      ) : null}
+      {media && (
+        <a
+          className="textBtn mediaLink"
+          target="_blank"
+          rel="noreferrer"
+          href={media}
+        >
+          <Play />
+          Abrir video completo <ExternalLink />
+        </a>
+      )}
+      {p.format === "reel_video" && !media && (
+        <small className="mediaLink">
+          Vista de portada · Video no disponible
+        </small>
+      )}
+      {!first && content}
+      {assets.length > 0 && (
+        <div className="artChoices">
+          <Picture size={16} />
+          {assets.map((a, i) => (
+            <button
+              className={selected === i ? "on" : ""}
+              key={i}
+              onClick={() => choose(i)}
+              title={a.label}
+            >
+              {a.ratio}
+              {assets.length > 3 ? " · " + (i + 1) : ""}
+            </button>
+          ))}
+          {image && (
+            <a
+              aria-label="Ver arte"
+              className="ml-auto"
+              href={image}
+              download={image.startsWith("data:") ? "arte.svg" : undefined}
+              target="_blank"
+              rel="noreferrer"
+            >
+              <ArrowUpRight size={18} />
+            </a>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+type Decision = "approved" | "rejected" | "changes_requested";
+export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
+  const {
+    db,
+    brand,
+    events,
+    busy,
+    act,
+    demo,
+    user,
+    runs,
+    metrics,
+    connections,
+  } = useStudio();
+  const [channel, tab] = useState<Channel>(p.channels[0]),
+    [decision, decide] = useState<Decision | null>(null);
+  const [agent, assign] = useState<AgentKey>("copy"),
+    [comment, write] = useState(""),
+    [date, schedule] = useState(""),
+    [error, problem] = useState("");
+  const reviews = events
+    .filter((e) => e.piece_id === p.id)
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  const jobs = runs.filter((r) => r.piece_id === p.id);
+  const owner =
+    p.assigned_agent_key || (p.status === "published" ? "smm" : null);
+  const assigned = db.agents.find((a) => a.key === owner);
+  const pending = p.status === "pending_approval";
+  const [viewedAt] = useState(() => Date.now());
+  const scheduleDue =
+    p.status === "scheduled" &&
+    p.scheduled_for &&
+    Date.parse(p.scheduled_for) > viewedAt;
+  const running = jobs.some((j) => j.status === "running");
+  const message = (s: string) => problem(s);
+  async function review() {
+    if (!decision) return;
+    if (decision !== "approved" && !comment.trim())
+      return message("Agrega una nota para continuar.");
+    const saved = await act(
+      {
+        type: "review",
+        action: decision,
+        piece_id: p.id,
+        comment: comment.trim(),
+        expected_updated_at: p.updated_at,
+        ...(decision === "changes_requested"
+          ? { target_agent_key: agent }
+          : {}),
+      },
+      decision === "approved"
+        ? "Pieza aprobada y asignada al responsable de redes."
+        : decision === "rejected"
+          ? "Pieza archivada."
+          : "Cambios solicitados a " + roles[agent].toLowerCase() + ".",
+    );
+    if (saved) close();
+    else
+      message(
+        "No se pudo guardar la decisión. Cierra la pieza y revisa su estado antes de reintentar.",
+      );
+  }
+  async function execute() {
+    if (!owner) return;
+    const scheduled_for = date ? instant(date) : null;
+    if (
+      p.status === "approved" &&
+      (!scheduled_for || Date.parse(scheduled_for) <= Date.now())
+    )
+      return message("Elige una fecha y hora futuras válidas de Tijuana.");
+    const result = await act(
+      {
+        type: "dispatch",
+        agent_key: owner,
+        brand_id: p.brand_id,
+        piece_id: p.id,
+        ...(scheduled_for ? { scheduled_for } : {}),
+      },
+      demo
+        ? "Simulación completada. Revisa el nuevo estado en Pipeline."
+        : "Tarea enviada a n8n.",
+    );
+    if (result) close();
+    else
+      message(
+        "Revisa si el agente está activo y si la conexión está disponible.",
+      );
+  }
+  const warning = brand.banned_words.filter((w) =>
+    Object.values(p.copy_by_channel || {}).some((text) =>
+      text
+        .toLowerCase()
+        .replaceAll("bravat agencia total", "")
+        .includes(w.toLowerCase()),
+    ),
+  );
+  return (
+    <Modal wide title={p.title} close={close}>
+      <div className="reviewGrid">
+        <section>
+          <div className="tabs mini">
+            {p.channels.map((c) => (
+              <button
+                key={c}
+                className={channel === c ? "on" : ""}
+                onClick={() => tab(c)}
+              >
+                <Social c={c} />
+                {channels[c]}
+              </button>
+            ))}
+          </div>
+          <Preview key={channel} p={p} c={channel} />
+        </section>
+        <section className="stack">
+          <div className="between">
+            <StatusPill status={p.status} />
+            <small>
+              {brand.name} · {formats[p.format]}
+            </small>
+          </div>
+          <div className="infoGrid">
+            <div>
+              <small>Pilar</small>
+              {p.pillar || "Por definir"}
+            </div>
+            <div>
+              <small>
+                {p.published_at
+                  ? "Publicación"
+                  : p.scheduled_for
+                    ? "Programación"
+                    : "Fecha objetivo"}
+              </small>
+              {dateLabel(
+                timeOf(p),
+                true,
+                !!(p.scheduled_for || p.published_at),
+              )}
+            </div>
+          </div>
+          <div>
+            <h3>Objetivo</h3>
+            <p>{p.goal}</p>
+          </div>
+          {warning.length > 0 && (
+            <div className="notice red">
+              Revisa estas expresiones restringidas en los textos de los canales
+              {" · " + warning.join(", ")}
+            </div>
+          )}
+          {p.is_sample ? (
+            <p className="notice">
+              Ejemplo de consulta. Las acciones están bloqueadas para proteger
+              las cuentas reales.
+            </p>
+          ) : pending ? (
+            user.role === "supervisor" ? (
+              <div className="stack decisions">
+                <button
+                  className="primary approve"
+                  onClick={() => {
+                    problem("");
+                    decide("approved");
+                  }}
+                >
+                  <CircleCheckBig size={19} />
+                  Aprobar y pasar al SMM
+                </button>
+                <div className="flex gap-2">
+                  <button
+                    className="btn flex-1"
+                    onClick={() => {
+                      problem("");
+                      decide("changes_requested");
+                    }}
+                  >
+                    <MessageSquareText size={16} />
+                    Pedir cambios
+                  </button>
+                  <button
+                    className="danger"
+                    onClick={() => {
+                      problem("");
+                      decide("rejected");
+                    }}
+                  >
+                    <Archive size={16} />
+                    Rechazar
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="notice">
+                Solo la supervisora puede tomar la decisión.
+              </div>
+            )
+          ) : (
+            owner && (
+              <div className="stack decisions">
+                <h3>
+                  {assigned?.name}
+                  {!assigned?.is_active && " · En pausa"}
+                </h3>
+                {p.status === "approved" && (
+                  <label>
+                    Programar en horario de Tijuana
+                    <input
+                      type="datetime-local"
+                      value={date}
+                      onChange={(e) => schedule(e.target.value)}
+                    />
+                  </label>
+                )}
+                {scheduleDue ? (
+                  <p>En espera de la hora programada.</p>
+                ) : running ? (
+                  <p>Ejecución en curso.</p>
+                ) : !demo && !connections.n8n ? (
+                  <p>La tarea está en espera de que conectes n8n.</p>
+                ) : (
+                  <button
+                    className="primary"
+                    disabled={busy || !assigned?.is_active}
+                    onClick={execute}
+                  >
+                    <RefreshCw size={16} />
+                    {p.status === "approved"
+                      ? "Programar"
+                      : p.status === "scheduled"
+                        ? demo
+                          ? "Simular publicación"
+                          : "Enviar a publicar"
+                        : p.status === "published"
+                          ? "Actualizar métricas"
+                          : demo
+                            ? "Simular siguiente paso"
+                            : "Ejecutar agente"}
+                  </button>
+                )}
+                {error && !decision && <p className="red">{error}</p>}
+              </div>
+            )
+          )}
+          {p.status === "published" && (
+            <div>
+              {p.channels.map((c) => {
+                const stats = metrics.filter(
+                  (m) => m.piece_id === p.id && m.channel === c,
+                );
+                return (
+                  <div className="listRow" key={c}>
+                    <Social c={c} />
+                    {channels[c]}
+                    <small>
+                      {stats.reduce((s, m) => s + m.clicks, 0)} clics
+                    </small>
+                    {link(p.published_urls?.[c]) && (
+                      <a
+                        aria-label="Abrir publicación"
+                        target="_blank"
+                        rel="noreferrer"
+                        href={link(p.published_urls[c])}
+                      >
+                        <ExternalLink size={16} />
+                      </a>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {p.cta && (
+            <div>
+              <h3>Llamado a la acción</h3>
+              <p>{p.cta}</p>
+            </div>
+          )}
+          {p.hooks_ab?.a && (
+            <div>
+              <h3>Ganchos A/B</h3>
+              <p>A · {p.hooks_ab.a}</p>
+              <p>B · {p.hooks_ab.b}</p>
+            </div>
+          )}
+          <details open>
+            <summary>Guion y estructura</summary>
+            <p className="whitespace-pre-line">
+              {p.script || "Aún no se ha redactado el guion."}
+            </p>
+          </details>
+          {Object.keys(p.brief || {}).length > 0 && (
+            <details>
+              <summary>Brief de producción</summary>
+              {Object.entries(p.brief).map(([k, v]) => (
+                <p key={k}>
+                  <strong>{k}</strong> · {v}
+                </p>
+              ))}
+            </details>
+          )}
+          <div className="timeline">
+            <h3>
+              <History size={16} /> Historial de revisiones
+            </h3>
+            {reviews.length ? (
+              reviews.map((e) => (
+                <div key={e.id}>
+                  <strong>
+                    {stages[e.action]}{" "}
+                    {e.target_agent_key
+                      ? " · " + roles[e.target_agent_key]
+                      : ""}
+                  </strong>
+                  <small>
+                    {dateLabel(e.created_at, true, true)} ·{" "}
+                    {e.reviewer_id
+                      ? "Supervisora"
+                      : demo || p.is_sample
+                        ? "Ejemplo"
+                        : "Sistema"}
+                  </small>
+                  <p>{e.comment}</p>
+                </div>
+              ))
+            ) : (
+              <p>Sin decisiones previas.</p>
+            )}
+          </div>
+          {jobs.length > 0 && (
+            <details>
+              <summary>Actividad de agentes ({jobs.length})</summary>
+              {jobs.map((r) => (
+                <div key={r.id} className="logEntry">
+                  <strong>
+                    {roles[r.agent_key]} ·{" "}
+                    {dateLabel(r.created_at, false, true)}
+                  </strong>
+                  <p>{r.error_message || r.output_preview}</p>
+                </div>
+              ))}
+            </details>
+          )}
+        </section>
+      </div>
+      {decision && (
+        <Modal
+          title={
+            decision === "approved"
+              ? "Confirmar aprobación"
+              : decision === "rejected"
+                ? "Rechazar pieza"
+                : "Pedir cambios"
+          }
+          close={() => decide(null)}
+        >
+          <div className="stack">
+            <strong>{p.title}</strong>
+            {decision === "changes_requested" ? (
+              <label>
+                ¿Qué agente debe corregirlo?
+                <select
+                  value={agent}
+                  onChange={(e) => assign(e.target.value as AgentKey)}
+                >
+                  {db.agents
+                    .filter((a) => validAgent(a.key, p.format))
+                    .map((a) => (
+                      <option value={a.key} key={a.key}>
+                        {a.name}
+                        {a.is_active ? "" : " · En pausa"}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            ) : decision === "approved" ? (
+              <div className="notice">
+                <ShieldCheck size={19} />
+                {demo
+                  ? "Esta aprobación es simulada. No se enviará nada a redes."
+                  : "Esta decisión autoriza al responsable de redes a programar y publicar la pieza en " +
+                    p.channels.map((c) => channels[c]).join(", ") +
+                    "."}
+              </div>
+            ) : (
+              <p>La pieza quedará archivada con el motivo que indiques.</p>
+            )}
+            <label>
+              {decision === "approved"
+                ? "Nota opcional"
+                : decision === "rejected"
+                  ? "Motivo del rechazo"
+                  : "Indica qué debe cambiar"}
+              <textarea
+                rows={4}
+                value={comment}
+                maxLength={5000}
+                onChange={(e) => write(e.target.value)}
+              />
+            </label>
+            {error && <p className="red">{error}</p>}
+            <div className="flex justify-end gap-2">
+              <button className="btn" onClick={() => decide(null)}>
+                Cancelar
+              </button>
+              <button
+                disabled={busy}
+                className={decision === "rejected" ? "danger" : "primary"}
+                onClick={review}
+              >
+                <Check size={17} />
+                {decision === "approved"
+                  ? "Confirmar aprobación"
+                  : decision === "rejected"
+                    ? "Rechazar y archivar"
+                    : "Enviar solicitud"}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </Modal>
+  );
+}
