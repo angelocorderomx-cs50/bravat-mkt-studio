@@ -64,6 +64,7 @@ export const actionBody = z.discriminatedUnion("type", [
       target_agent_key: agent.exclude(["smm", "researcher"]).optional(),
       comment: z.string().trim().max(5000),
       expected_updated_at: instant,
+      video_logo_confirmed: z.boolean().optional(),
     })
     .refine(
       (value) =>

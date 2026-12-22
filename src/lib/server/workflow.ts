@@ -1,3 +1,4 @@
+import { logoReference } from "../logos";
 import { timingSafeEqual } from "node:crypto";
 import type { z } from "zod";
 import type { Action, Brand, Connections, Piece } from "../types";
@@ -89,7 +90,13 @@ export async function mutate(
         409,
         "No se pudo verificar la guía vigente de la marca.",
       );
-    const issues = brandIssues(config.data as Brand, piece);
+    const currentBrand = config.data as Brand;
+    const issues = brandIssues(currentBrand, piece);
+    const ref = logoReference(currentBrand, piece);
+    if (!ref) issues.push("Falta el logo de la marca en Guía de marca.");
+    if (piece.video_url && !action.video_logo_confirmed)
+      issues.push("Confirma que el video final ya incluye el logo.");
+    if (ref?.startsWith("storage://")) await signReferences(db, [ref]);
     if (issues.length)
       throw new ApiError(
         409,
