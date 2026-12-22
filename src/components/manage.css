@@ -1,0 +1,545 @@
+/* Equipo, guía de marca y ajustes */
+.mg-grid,
+.mg-guide,
+.mg-settings {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+.mg-guide,
+.mg-settings {
+  align-items: start;
+  grid-template-columns: minmax(0, 1.25fr) minmax(360px, 1fr);
+}
+.mg-settings {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.mg-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.mg-guide > *,
+.mg-settings > *,
+.mg-log,
+.mg-agent,
+.mg-field > input {
+  min-width: 0;
+}
+.mg-line,
+.mg-field,
+.mg-buttons,
+.mg-controls,
+.mg-recent {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.mg-line,
+.mg-recent {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.mg-buttons,
+.mg-controls {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.mg-field {
+  gap: 6px;
+}
+.mg-field > button {
+  flex-shrink: 0;
+}
+.mg-controls select {
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.mg-icon {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--blue-dark);
+  background: var(--blue-soft);
+}
+.mg-icon.mg-copy,
+.mg-icon.mg-smm {
+  color: var(--teal);
+  background: var(--teal-bg);
+}
+.mg-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  border-radius: 99px;
+  padding: 5px 10px;
+  font-size: 11.5px;
+  line-height: 1.3;
+  font-weight: 600;
+}
+.mg-tag::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 100%;
+}
+.mg-succeeded {
+  color: var(--teal);
+  background: var(--teal-bg);
+}
+.mg-failed {
+  color: var(--rose);
+  background: var(--rose-bg);
+}
+.mg-running {
+  color: var(--blue-dark);
+  background: var(--blue-soft);
+}
+.mg-paused {
+  color: var(--ink-soft);
+  background: var(--surface-tint);
+}
+.mg-link {
+  display: inline-flex;
+  font-weight: 600;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--blue-dark);
+  align-items: center;
+  width: fit-content;
+  min-height: 28px;
+  white-space: nowrap;
+}
+.mg-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.mg-grid .mg-agent,
+.mg-grid .mg-total {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  padding: 19px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.mg-agent h3 {
+  line-height: 1.3;
+  font-size: 16px;
+}
+.mg-model,
+.mg-sub small,
+.mg-service small {
+  margin-top: 4px;
+  display: block;
+}
+.mg-agent > p,
+.mg-items p {
+  font-size: 13px;
+  line-height: 1.55;
+}
+.mg-agent .btn {
+  padding: 8px 11px;
+  min-height: 35px;
+  font-size: 12.5px;
+}
+.mg-stats {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  margin-top: auto;
+}
+.mg-stats dt {
+  font-size: 11.5px;
+  color: var(--ink-soft);
+}
+.mg-stats dd {
+  font-size: 15px;
+  font-weight: 650;
+  margin-top: 3px;
+}
+.mg-grid .mg-total {
+  justify-content: space-between;
+  color: var(--ink);
+  background-image: linear-gradient(145deg, transparent, var(--blue-soft));
+}
+.mg-total > svg {
+  color: var(--blue-dark);
+}
+.mg-total h3 {
+  font-size: 18px;
+}
+.mg-total strong {
+  font-size: clamp(25px, 2.5vw, 36px);
+  letter-spacing: -0.04em;
+}
+.mg-total p {
+  color: var(--blue-dark);
+  font-weight: 600;
+}
+.mg-total .mg-line {
+  padding-top: 16px;
+  border-top: 1px solid var(--blue-border);
+  font-size: 12px;
+  font-weight: 600;
+}
+.mg-recent {
+  padding: 9px 0;
+  font-size: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.mg-recent small {
+  flex: 1;
+}
+.mg-log {
+  margin-top: 20px;
+  scroll-margin-top: 96px;
+}
+.mg-scroll {
+  width: 100%;
+  overflow-x: auto;
+  margin: 15px 0;
+}
+.mg-scroll table {
+  width: 100%;
+  text-align: left;
+  white-space: nowrap;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.mg-scroll th,
+.mg-scroll td {
+  padding: 11px 13px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.mg-scroll th {
+  background: var(--bg-soft);
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+}
+.mg-scroll th:nth-child(5),
+.mg-scroll th:nth-child(6),
+.mg-scroll td:nth-child(5),
+.mg-scroll td:nth-child(6) {
+  text-align: right;
+}
+.mg-scroll tr:hover td {
+  background: var(--bg-soft);
+}
+.mg-model-cell {
+  max-width: 175px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mg-data .mg-line {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.mg-data dt {
+  color: var(--ink-soft);
+}
+.mg-data dd {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.mg-detail {
+  margin-top: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mg-piece {
+  white-space: normal;
+  text-align: left;
+  justify-content: space-between;
+}
+.mg-text {
+  display: block;
+  line-height: 1.6;
+  width: 100%;
+  resize: vertical;
+  min-height: 85px;
+}
+.mg-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  background: var(--surface-tint);
+  border-radius: 11px;
+  padding: 4px;
+}
+.mg-tabs button {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 9px;
+  color: var(--ink-soft);
+  border-radius: 8px;
+}
+.mg-tabs button[aria-pressed="true"] {
+  color: var(--blue-dark);
+  background: white;
+  box-shadow: 0 1px 3px #17324b20;
+}
+.mg-block .mg-field input {
+  font-weight: 650;
+  font-size: 15px;
+  border: 1px solid transparent;
+  box-shadow: none;
+  background: transparent;
+  padding: 6px 3px;
+}
+.mg-block .mg-field input:hover,
+.mg-block .mg-field input:focus {
+  border-color: var(--blue-border);
+}
+.mg-block textarea {
+  margin-top: 6px;
+}
+.mg-preview {
+  min-height: 290px;
+  overflow-wrap: anywhere;
+}
+.mg-preview p {
+  white-space: pre-wrap;
+  margin: 6px 0 18px;
+}
+.mg-markdown {
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+}
+.mg-palette {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(105px, 100%), 1fr));
+}
+.mg-swatch {
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.mg-swatch input[type="color"] {
+  display: block;
+  padding: 0;
+  margin: 0;
+  width: 100%;
+  height: 46px;
+  border: none;
+  cursor: pointer;
+  border-radius: 0;
+}
+.mg-swatch input[type="color"]::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.mg-swatch input[type="color"]::-webkit-color-swatch {
+  border: 0;
+}
+.mg-swatch input[type="color"]::-moz-color-swatch {
+  border: 0;
+}
+.mg-swatch .mg-field {
+  border-top: 1px solid var(--border);
+  gap: 0;
+}
+.mg-swatch .mg-field input {
+  border-radius: 0;
+  border: 0;
+  padding: 7px 0 7px 7px;
+  height: 34px;
+  margin: 0;
+  font-size: 12px;
+  font-family: ui-monospace, monospace;
+}
+.mg-swatch .iconbtn {
+  width: 26px;
+  height: 28px;
+  padding: 0;
+}
+.mg-items {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+}
+.mg-items input {
+  font-size: 13px;
+}
+.mg-items + .mg-items {
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.mg-save {
+  display: flex;
+  justify-content: flex-end;
+  gap: 14px;
+  margin-top: 16px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.mg-service {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+}
+.mg-service + .mg-service {
+  border-top: 1px solid var(--border);
+  padding-top: 15px;
+}
+.mg-service small {
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.mg-automation,
+.mg-model,
+.mg-generate {
+  overflow-wrap: anywhere;
+}
+.mg-automation > .mg-line > svg {
+  color: var(--blue-dark);
+}
+.mg-schedule {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+  padding: 14px 16px;
+  border: 1px solid var(--blue-border);
+  background: var(--surface-tint);
+  border-radius: 12px;
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+.mg-schedule span {
+  flex: 1 1 210px;
+}
+.mg-schedule strong {
+  font-variant-numeric: tabular-nums;
+  font-family: var(--heading);
+  color: var(--ink);
+  font-size: 16px;
+}
+.mg-generate {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.heading .mg-generate {
+  max-width: min(280px, 100%);
+  justify-items: start;
+}
+.mg-generate > button:disabled,
+.mg-automation > button:disabled {
+  color: var(--ink-soft);
+  background: var(--surface-tint);
+  border-color: var(--border);
+  box-shadow: none;
+  opacity: 1;
+}
+.mg-generate > button[aria-busy="true"] {
+  cursor: progress;
+}
+@media (max-width: 650px) {
+  .heading .mg-generate {
+    max-width: 100%;
+    flex: 1 1 100%;
+    justify-items: stretch;
+  }
+  .mg-generate > button,
+  .mg-automation > button {
+    min-height: 44px;
+  }
+}
+.mg-account {
+  overflow-wrap: anywhere;
+}
+.mg-settings .mg-reset {
+  color: var(--rose);
+  align-self: flex-start;
+}
+@media (max-width: 1360px) {
+  .mg-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr));
+  }
+}
+@media (max-width: 1120px) {
+  .mg-settings,
+  .mg-guide {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 650px) {
+  .mg-grid,
+  .mg-guide,
+  .mg-settings {
+    gap: 14px;
+  }
+  .mg-grid .mg-agent,
+  .mg-grid .mg-total {
+    padding: 16px;
+  }
+  .mg-controls {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: 100%;
+    gap: 6px;
+  }
+  .mg-controls select {
+    padding: 9px 5px;
+    font-size: 12px;
+  }
+  .mg-service {
+    grid-template-columns: 40px minmax(0, 1fr);
+    gap: 7px 10px;
+  }
+  .mg-service .mg-tag {
+    grid-column: 2;
+    justify-self: start;
+  }
+  .mg-tabs button {
+    font-size: 11.5px;
+    padding: 6px 7px;
+  }
+  .mg-save {
+    justify-content: space-between;
+  }
+}
+.mg-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mg-account-actions .btn {
+  flex: 1 1 auto;
+}
+.mg-notifications {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.mg-notifications > div {
+  min-width: 0;
+}
+.mg-notifications .textBtn {
+  min-height: 38px;
+}
+@media (max-width: 520px) {
+  .mg-account-form input {
+    font-size: 16px;
+  }
+  .mg-account-form .mg-buttons .primary,
+  .mg-account-actions .btn {
+    min-height: 44px;
+    flex: 1 1 100%;
+  }
+  .mg-account-form .mg-buttons {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+}
