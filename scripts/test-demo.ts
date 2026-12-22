@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { makeSeed } from "../data/seed";
 import { simulate } from "../lib/demo";
-import { day, instant, scope } from "../lib/studio";
+import { day, dollars, instant, scope } from "../lib/studio";
 import type { Action, Format } from "../lib/types";
 const source = makeSeed(),
   brand_id = source.brands[0].id;
@@ -85,3 +85,6 @@ for (const format of [
 console.log(
   "Demo validada en los cinco formatos, con aislamiento de marcas, horario de Tijuana, devoluciones, rechazo y autorización.",
 );
+
+assert.equal(dollars(24.532), "$24.53");
+assert.equal(dollars(441.59), "$441.59");

@@ -95,9 +95,8 @@ export const pieceDay = (p: Piece) => {
   return t && t.length > 10 ? day(t) : t;
 };
 export const dollars = (n: number, decimals = 2) =>
+  "$" +
   n.toLocaleString("es-MX", {
-    style: "currency",
-    currency: "USD",
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   });

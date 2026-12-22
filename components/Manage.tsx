@@ -47,8 +47,7 @@ const runState = {
   failed: "Fallida",
   running: "En curso",
 };
-const peso = (usd: number) =>
-  (usd * rate).toLocaleString("es-MX", { style: "currency", currency: "MXN" });
+const peso = (usd: number) => dollars(usd * rate);
 const total = (runs: Run[]) =>
   runs.reduce((sum, r) => sum + Number(r.cost_usd), 0);
 const duration = (run: Run) =>
@@ -1027,6 +1026,12 @@ export function Settings() {
               path="/api/webhooks/agent-update"
               title="Resultado del agente"
               detail="Recibe el resultado, el consumo y el costo de cada ejecución."
+            />
+            <Webhook
+              base={base}
+              path="/api/webhooks/artwork"
+              title="Carga privada de artes"
+              detail="Genera un enlace temporal para subir un arte o una miniatura de hasta 5 MiB durante una ejecución."
             />
             <details className="mg-help">
               <summary>Indicaciones para la conexión</summary>

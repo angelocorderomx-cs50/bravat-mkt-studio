@@ -344,7 +344,9 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
                 className={channel === c ? "on" : ""}
                 onClick={() => tab(c)}
               >
-                <Social c={c} />
+                <span aria-hidden="true">
+                  <Social c={c} />
+                </span>
                 {channels[c]}
               </button>
             ))}
