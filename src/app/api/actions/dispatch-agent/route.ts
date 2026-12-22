@@ -2,7 +2,7 @@ import { dispatchBody } from "../../../../lib/server/contracts";
 import { ApiError, endpoint, readBody } from "../../../../lib/server/http";
 import { authorized } from "../../../../lib/server/session";
 import { mutate } from "../../../../lib/server/workflow";
-export const maxDuration = 180;
+export const maxDuration = 300;
 
 export function POST(request: Request) {
   return endpoint(request, async () => {
