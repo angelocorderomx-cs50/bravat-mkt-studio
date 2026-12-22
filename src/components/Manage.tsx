@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ArrowRight,
   ChartNoAxesCombined,
@@ -10,6 +10,7 @@ import {
   Database,
   FileText,
   Film,
+  ImagePlus,
   Mail,
   LoaderCircle,
   Paintbrush,
@@ -32,6 +33,8 @@ import type { Agent, AgentKey, Run } from "../lib/types";
 import { Empty, Heading, Modal, useStudio } from "./ui";
 import { Account } from "./Account";
 import { editorialDay } from "../lib/editorial";
+import { logoUrl } from "../lib/logos";
+import logoStyles from "./LogoUpload.module.css";
 import { day } from "../lib/studio";
 import { GenerateToday } from "./GenerateToday";
 import "./manage.css";
@@ -569,6 +572,209 @@ function guideBlocks(value: string) {
   });
 }
 
+const logoTypes = ["image/png", "image/jpeg", "image/webp"];
+
+function BrandLogo() {
+  const { brand, user, demo, busy, refresh, notify } = useStudio();
+  const picker = useRef<HTMLInputElement>(null);
+  const [pending, setPending] = useState<{ file: File; url: string } | null>(
+    null,
+  );
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [decoded, setDecoded] = useState("");
+  const [broken, setBroken] = useState("");
+  const current = logoUrl(brand);
+  const source = pending?.url ?? current;
+  const failed = Boolean(source && broken === source);
+  const editable = user.role === "admin" && !demo;
+  const ready = pending && decoded === pending.url;
+
+  useEffect(() => {
+    if (pending) return () => URL.revokeObjectURL(pending.url);
+  }, [pending]);
+
+  function select(file?: File) {
+    if (!editable || saving) return;
+    setPending(null);
+    setError("");
+    if (!file) return;
+    if (!logoTypes.includes(file.type))
+      return setError("Elige una imagen PNG, JPG o WebP.");
+    if (!file.size || file.size > 2 * 1024 * 1024)
+      return setError("Elige una imagen que no esté vacía y pese hasta 2 MB.");
+    setPending({ file, url: URL.createObjectURL(file) });
+  }
+
+  async function upload() {
+    if (!editable || !pending || !ready || busy || saving || failed) return;
+    setSaving(true);
+    setError("");
+    try {
+      const response = await fetch(
+        "/api/studio?logo=" + encodeURIComponent(brand.id),
+        {
+          method: "POST",
+          headers: { "Content-Type": pending.file.type },
+          body: pending.file,
+        },
+      );
+      const result = await response.json();
+      if (!response.ok || !result.ok) {
+        setError(
+          result.error || "No se pudo guardar el logo. Intenta de nuevo.",
+        );
+        if (response.status === 401 || response.status === 409) await refresh();
+        return;
+      }
+      await refresh();
+      setPending(null);
+      notify("Se guardó el logo de " + brand.name + ".");
+    } catch {
+      setError(
+        "No pudimos confirmar la carga. Revisa tu conexión y el logo guardado.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section
+      className={"card " + logoStyles.panel}
+      aria-labelledby="logo-heading"
+    >
+      <div className={logoStyles.preview}>
+        {source && !failed ? (
+          // Vista local o privada. No enviar el archivo a un optimizador externo.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            key={source}
+            alt={
+              (pending ? "Vista previa del logo de " : "Logo de ") + brand.name
+            }
+            src={source}
+            onLoad={() => setDecoded(source)}
+            onError={() => setBroken(source)}
+          />
+        ) : (
+          <ImagePlus aria-hidden size={32} />
+        )}
+      </div>
+      <div className={logoStyles.details}>
+        <div className={logoStyles.row}>
+          <h2 id="logo-heading">Logo de {brand.name}</h2>
+          <span
+            aria-live="polite"
+            className={
+              "mg-tag " +
+              (failed || !source
+                ? "mg-failed"
+                : pending
+                  ? "mg-running"
+                  : "mg-succeeded")
+            }
+          >
+            {failed
+              ? "Revisar archivo"
+              : pending
+                ? "Vista previa"
+                : current
+                  ? "Activo"
+                  : "Pendiente"}
+          </span>
+        </div>
+        <p>
+          {pending
+            ? "Al guardar, este logo aparecerá en las piezas nuevas y pendientes. Las aprobadas conservarán su logo original."
+            : current
+              ? "El logo se aplica a las piezas nuevas y pendientes. Las aprobadas conservan su logo original."
+              : "Hace falta el logo para aprobar piezas de esta marca."}
+        </p>
+        {editable ? (
+          <>
+            <input
+              hidden
+              ref={picker}
+              type="file"
+              accept={logoTypes.join(",")}
+              aria-label={"Archivo del logo de " + brand.name}
+              onChange={(e) => {
+                select(e.currentTarget.files?.[0]);
+                e.currentTarget.value = "";
+              }}
+            />
+            <div className={logoStyles.row}>
+              <button
+                type="button"
+                className={pending || current ? "btn" : "primary"}
+                disabled={saving || busy}
+                onClick={() => picker.current?.click()}
+              >
+                <ImagePlus size={16} />
+                {pending
+                  ? "Elegir otro archivo"
+                  : current
+                    ? "Cambiar logo"
+                    : "Subir logo"}
+              </button>
+              {pending ? (
+                <>
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={!ready || failed || busy || saving}
+                    onClick={upload}
+                  >
+                    {saving ? (
+                      <LoaderCircle size={16} className="animate-spin" />
+                    ) : (
+                      <Save size={16} />
+                    )}
+                    {saving ? "Guardando…" : "Guardar logo"}
+                  </button>
+                  <button
+                    type="button"
+                    className="mg-link"
+                    disabled={saving}
+                    onClick={() => select()}
+                  >
+                    Cancelar
+                  </button>
+                </>
+              ) : (
+                <small>
+                  PNG, JPG o WebP de hasta 2 MB. Recomendamos un PNG
+                  transparente que se distinga sobre blanco.
+                </small>
+              )}
+            </div>
+            {pending && (
+              <small>
+                {pending.file.name} · {Math.ceil(pending.file.size / 1024)} KB
+              </small>
+            )}
+          </>
+        ) : (
+          <small>
+            {demo
+              ? "La carga de logos está desactivada en la demostración."
+              : "El administrador puede actualizar el logo."}
+          </small>
+        )}
+        {(error || failed) && (
+          <p role="alert" className={logoStyles.error}>
+            {error ||
+              (pending
+                ? "No se pudo abrir la imagen. Elige otro archivo."
+                : "No se pudo mostrar el logo guardado. Actualiza la página.")}
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
+
 export function BrandPage() {
   const { brand, act, busy, notify } = useStudio();
   const [initial, setInitial] = useState(brand);
@@ -663,6 +869,7 @@ export function BrandPage() {
           Guardar cambios
         </button>
       </Heading>
+      <BrandLogo />
       {focus && (
         <section className="card stack" style={{ marginBottom: 18 }}>
           <div className="mg-line">

@@ -17,6 +17,8 @@ export type Status =
 export type Format =
   "carousel" | "single_image" | "reel_video" | "text_post" | "gbp_update";
 export type Brand = {
+  logo_path?: string | null;
+  logo_url?: string | null;
   id: string;
   slug: string;
   name: string;
@@ -52,6 +54,8 @@ export type Trend = {
 };
 export type Asset = { url: string; ratio: string; label: string };
 export type Piece = {
+  logo_path?: string | null;
+  logo_url?: string | null;
   is_sample?: boolean;
   hooks_ab?: { a: string; b: string };
   id: string;
@@ -142,6 +146,7 @@ export type Action =
       target_agent_key?: AgentKey;
       comment: string;
       expected_updated_at: string;
+      video_logo_confirmed?: boolean;
     }
   | {
       type: "convert";

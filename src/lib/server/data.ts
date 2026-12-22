@@ -37,6 +37,35 @@ async function readRows<T>(
   return rows;
 }
 
+// El logo de una pieza aprobada puede ser una versión anterior al de su marca.
+// Un archivo ausente impide usar ese logo, pero deja entrar al editor para reponerlo.
+async function signLogos(db: SupabaseClient, brands: Brand[], pieces: Piece[]) {
+  const owners = new Map<string, (Brand | Piece)[]>();
+  for (const row of [...brands, ...pieces]) {
+    const id = "brand_id" in row ? row.brand_id : row.id;
+    const prefix = "storage://studio-art/" + id + "/logos/";
+    if (!row.logo_path?.startsWith(prefix)) continue;
+    const file = row.logo_path.slice(prefix.length);
+    if (!/^[0-9a-f-]{36}\.png$/i.test(file)) continue;
+    const path = id + "/logos/" + file;
+    const group = owners.get(path) ?? [];
+    group.push(row);
+    owners.set(path, group);
+  }
+  const queue = [...owners.keys()];
+  while (queue.length) {
+    const { data, error } = await db.storage
+      .from("studio-art")
+      .createSignedUrls(queue.splice(0, 100), 3600);
+    if (error || !data) continue;
+    for (const item of data) {
+      if (item.error || !item.path || !item.signedUrl) continue;
+      for (const row of owners.get(item.path) ?? [])
+        row.logo_url = item.signedUrl;
+    }
+  }
+}
+
 export async function studioData(db: SupabaseClient): Promise<StudioData> {
   const [brands, agents, pieces, trends, runs, events, metrics] =
     await Promise.all([
@@ -56,7 +85,7 @@ export async function studioData(db: SupabaseClient): Promise<StudioData> {
       ),
       readRows<Metric>(db, "channel_metrics"),
     ]);
-  await signArtwork(db, pieces);
+  await Promise.all([signArtwork(db, pieces), signLogos(db, brands, pieces)]);
   brands.sort((a, b) => a.name.localeCompare(b.name, "es-MX"));
   agents.sort((a, b) => a.sort_order - b.sort_order);
   pieces.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));

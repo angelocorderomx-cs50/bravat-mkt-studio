@@ -12,7 +12,7 @@
     "lint": "eslint . --max-warnings=0",
     "seed:sql": "node --import tsx scripts/seed.ts",
     "test:db": "node scripts/test-db.mjs",
-    "test": "npm run test:db && node --import tsx scripts/test-api.ts && node --import tsx scripts/test-demo.ts && node --import tsx scripts/test-gemini.ts && node --import tsx scripts/test-email.ts && node --import tsx scripts/test-pipeline.ts && node --import tsx scripts/test-brand-rules.ts && node --import tsx scripts/test-editorial.ts",
+    "test": "npm run test:db && node --import tsx scripts/test-api.ts && node --import tsx scripts/test-demo.ts && node --import tsx scripts/test-gemini.ts && node --import tsx scripts/test-email.ts && node --import tsx scripts/test-pipeline.ts && node --import tsx scripts/test-brand-rules.ts && node --import tsx scripts/test-editorial.ts && node --import tsx scripts/test-logos.ts && node --import tsx scripts/test-slides.ts",
     "seed:art": "node --import tsx scripts/art.ts"
   },
   "dependencies": {
@@ -22,6 +22,7 @@
     "react": "19.2.7",
     "react-dom": "19.2.7",
     "recharts": "3.8.0",
+    "sharp": "0.35.6",
     "zod": "4.6.7"
   },
   "devDependencies": {
