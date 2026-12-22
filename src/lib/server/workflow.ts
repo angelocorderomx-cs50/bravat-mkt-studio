@@ -1,0 +1,123 @@
+import { timingSafeEqual } from "node:crypto";
+import type { z } from "zod";
+import type { Action, Connections, Piece } from "../types";
+import type { updateBody } from "./contracts";
+import { signReferences } from "./files";
+import { ApiError } from "./http";
+import { serviceDatabase } from "./session";
+import { needModel, runSelected } from "./pipeline";
+
+type Result = { ok: true; warning?: string };
+export function configuration(): Connections {
+  return {
+    gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    model: process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash",
+    resend: Boolean(process.env.RESEND_API_KEY?.trim()),
+    emailReady: Boolean(
+      process.env.EMAIL_FROM?.trim() &&
+      process.env.REVIEWER_EMAIL?.trim() &&
+      process.env.NEXT_PUBLIC_APP_URL?.trim(),
+    ),
+    cron: Boolean(process.env.CRON_SECRET?.trim()),
+    storage: "Supabase",
+    publisher: "",
+  };
+}
+
+export function authenticateHook(request: Request) {
+  const secret = process.env.N8N_WEBHOOK_SECRET ?? "";
+  if (!/^[!-~]{32,256}$/.test(secret))
+    throw new ApiError(503, "El webhook opcional está desactivado.");
+  const value = Buffer.from(request.headers.get("x-webhook-secret") ?? "");
+  const expected = Buffer.from(secret);
+  if (value.length !== expected.length || !timingSafeEqual(value, expected))
+    throw new ApiError(401, "Credencial de webhook inválida.");
+}
+
+export async function mutate(
+  userId: string,
+  role: string,
+  action: Action,
+): Promise<Result> {
+  if (action.type === "review" && role !== "supervisor")
+    throw new ApiError(
+      403,
+      "Solo la supervisora puede decidir sobre una pieza.",
+    );
+  const db = serviceDatabase();
+  if (action.type === "dispatch")
+    return runSelected(
+      db,
+      userId,
+      action.brand_id,
+      action.agent_key,
+      action.piece_id,
+    );
+  const producing =
+    action.type === "convert" ||
+    (action.type === "review" && action.action === "changes_requested");
+  if (producing) needModel();
+  if (
+    action.type === "agent" &&
+    action.key !== "smm" &&
+    !/^gemini-[a-z0-9][a-z0-9.-]{0,125}$/.test(action.model_name)
+  )
+    throw new ApiError(400, "Indica un modelo válido de Gemini.");
+  const { data, error } = await db.rpc("studio_action", {
+    p_user_id: userId,
+    p_action: action,
+  });
+  if (error?.code === "P0001") throw new ApiError(409, error.message);
+  if (error || !data)
+    throw new ApiError(503, "No se pudo guardar la operación en Supabase.");
+  if (producing) {
+    const p = data as Piece;
+    if (!p.assigned_agent_key)
+      throw new ApiError(409, "La pieza no tiene responsable.");
+    try {
+      return await runSelected(
+        db,
+        userId,
+        p.brand_id,
+        p.assigned_agent_key,
+        p.id,
+      );
+    } catch (error) {
+      const reason =
+        error instanceof ApiError
+          ? error.message
+          : "No se pudo completar la tarea.";
+      return {
+        ok: true,
+        warning:
+          "Solicitud guardada. " +
+          reason +
+          " Puedes reintentar desde el tablero.",
+      };
+    }
+  }
+  // Aprobar registra la decisión y se detiene aquí. No hay publicador conectado.
+  return { ok: true };
+}
+
+// Interfaz opcional para aceptar el resultado de una tarea externa previamente autorizada.
+export async function updateAgent(
+  payload: z.infer<typeof updateBody>,
+): Promise<Result> {
+  const db = serviceDatabase();
+  if (payload.status === "succeeded") {
+    const output = payload.output;
+    if ("design_assets" in output)
+      await signReferences(
+        db,
+        output.design_assets.map((asset) => asset.url),
+      );
+    if ("video_thumbnail_url" in output)
+      await signReferences(db, [output.video_thumbnail_url]);
+  }
+  const { data, error } = await db.rpc("agent_update", { p_payload: payload });
+  if (error?.code === "P0001") throw new ApiError(409, error.message);
+  if (error || !data)
+    throw new ApiError(503, "No se pudo registrar el resultado del agente.");
+  return { ok: true };
+}

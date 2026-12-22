@@ -44,6 +44,7 @@ async function verify() {
   `);
   await db.exec(migration);
   await db.exec(protectTests);
+  await db.exec(readFileSync("supabase/migrations/003_pipeline_diario.sql","utf8"));
   await db.exec(seed.replace("incluir_ejemplos boolean := true", "incluir_ejemplos boolean := false"));
   assert.equal(await first("select count(*)::int from content_pieces"), 0);
   assert.equal(await first("select count(*)::int from brands"), 2);
@@ -216,7 +217,7 @@ async function verify() {
     await db.query("update content_pieces set title='Otro título' where id=$1",[p.id]);
     const review = { ...approve, piece_id:p.id, expected_updated_at:(await getPiece(p.id)).updated_at };
     await fails(act(review), /prueba de n8n/);
-    await fails(act({ ...review, action:"changes_requested", target_agent_key:"researcher", comment:"Cambiar idea" }), /prueba de n8n/);
+    await fails(act({ ...review, action:"changes_requested", target_agent_key:"director", comment:"Cambiar idea" }), /prueba de n8n/);
     for (const status of ["scheduled","published"]) {
       await fails(db.query("update content_pieces set status=$2 where id=$1",[p.id,status]), /prueba de n8n/);
     }
@@ -238,7 +239,31 @@ async function verify() {
   await update({ run_id:priorRun.run_id, status:"failed", error_message:"Ensayo bloqueado" });
   await fails(dispatch(prior.id,"smm"), /aprobación/);
   assert.equal((await getPiece(prior.id)).scheduled_for,null);
-  console.log("✓ Las pruebas de n8n solo admiten rechazo. La API bloquea envíos y resultados de redes.");
+  const today="2027-01-10";
+  const bid=prior.brand_id;
+  const take=()=>first("select claim_studio_day($1,$2)",[bid,today]);
+  const ticket=await take();
+  assert.ok(ticket);
+  assert.equal(await take(),null);
+  const finishDay=()=>first("select finish_studio_day($1,$2,$3,$4,$5,$6)",[bid,today,ticket,
+    JSON.stringify([{title:"Ejemplo",summary:"Propuesta",hook_suggestion:"Una pregunta",impact_score:91}]),0,
+    JSON.stringify({title:"Prueba diaria",goal:"Objetivo",pillar:"Ventas",format:"carousel",brief:{objetivo:"Ventas"},script:"Guion de prueba",
+    copy_by_channel:{facebook:"FB",instagram:"IG",gbp:"GB",tiktok:"TT"},hooks_ab:{a:"A",b:"B"},cta:"Escribe",hashtags:["#Tijuana"]})]);
+  await fails(finishDay(),/Faltan etapas/);
+  for(const key of ["researcher","director","creator","copy"])
+    await db.query("insert into agent_runs(brand_id,daily_lease,agent_key,status,model_used) values ($1,$2,$3,'succeeded','gemini-2.5-flash')",[bid,ticket,key]);
+  const produced=await finishDay();
+  const done=await getPiece(produced);
+  assert.equal(done.status,"pending_approval");
+  assert.equal(done.channels.length,4);
+  assert.equal(await take(),null);
+  await fails(finishDay(),/terminó/);
+  assert.equal(await first("select count(*)::int from agent_runs where piece_id=$1",[produced]),4);
+  const correction={type:"review",action:"changes_requested",piece_id:produced,expected_updated_at:done.updated_at,comment:"Cambiar color",target_agent_key:"designer"};
+  await fails(act(correction,admin),/supervisora/);
+  await fails(act({...correction,target_agent_key:"researcher"}),/producción/);
+  assert.equal((await act(correction)).status,"changes_requested");
+  console.log("✓ Turno único por marca y día, cuatro agentes, cuatro canales y corrección solo por la supervisora.");
 }
 
 try {

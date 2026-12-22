@@ -1,5 +1,5 @@
 import { writeFileSync } from "node:fs"
-import { makeSeed } from "../data/seed"
+import { makeSeed } from "../src/data/seed"
 
 // Referencia de invierno al mediodía en Tijuana. Solo sirve para obtener los
 // intervalos. El SQL usa la fecha de la transacción y calcula el horario local.

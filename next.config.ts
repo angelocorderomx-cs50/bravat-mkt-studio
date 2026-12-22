@@ -1,6 +1,6 @@
 import type { NextConfig } from "next";
 const config: NextConfig = {
-  env: { NEXT_PUBLIC_IS_VERCEL: process.env.VERCEL ?? "0" },
+  env: { NEXT_PUBLIC_DEMO_MODE: process.env.DEMO_MODE ?? process.env.NEXT_PUBLIC_DEMO_MODE ?? "", NEXT_PUBLIC_IS_VERCEL: process.env.VERCEL ?? "0" },
   poweredByHeader: false,
   async headers() {
     return [

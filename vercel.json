@@ -2,5 +2,6 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
   "buildCommand": "npm run build",
-  "installCommand": "npm install --package-lock=false"
+  "installCommand": "npm install --package-lock=false",
+  "crons": [{ "path": "/api/cron/daily-pipeline", "schedule": "0 15 * * *" }]
 }

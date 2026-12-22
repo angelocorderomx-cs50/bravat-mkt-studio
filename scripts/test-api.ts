@@ -1,13 +1,14 @@
+import { GET as cron } from "../src/app/api/cron/daily-pipeline/route";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { POST as receive } from "../app/api/webhooks/agent-update/route";
-import { POST as artwork } from "../app/api/webhooks/artwork/route";
-import { POST as dispatch } from "../app/api/actions/dispatch-agent/route";
-import { POST as auth } from "../app/api/auth/route";
-import { GET as studio } from "../app/api/studio/route";
-import { actionBody, updateBody } from "../lib/server/contracts";
-import { mutate } from "../lib/server/workflow";
-import { isDemo } from "../lib/mode";
+import { POST as receive } from "../src/app/api/webhooks/agent-update/route";
+import { POST as artwork } from "../src/app/api/webhooks/artwork/route";
+import { POST as dispatch } from "../src/app/api/actions/dispatch-agent/route";
+import { POST as auth } from "../src/app/api/auth/route";
+import { GET as studio } from "../src/app/api/studio/route";
+import { actionBody, updateBody } from "../src/lib/server/contracts";
+import { mutate } from "../src/lib/server/workflow";
+import { isDemo } from "../src/lib/mode";
 
 const secret = randomUUID();
 const user = randomUUID();
@@ -69,7 +70,7 @@ async function test() {
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://db.invalid";
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = randomUUID();
   process.env.SUPABASE_SERVICE_ROLE_KEY = randomUUID();
-  process.env.N8N_DISPATCH_URL = "https://n8n.invalid/recibir";
+
   process.env.N8N_WEBHOOK_SECRET = secret;
   assert.equal(isDemo(), true);
   assert.equal((await studio(new Request("https://studio.invalid/api/studio"))).status, 409);
@@ -98,6 +99,12 @@ async function test() {
   assert.equal(updateBody.safeParse({ ...callback, output: { scheduled_for: "2031-12-11T12:45" } }).success, false);
   assert.equal(sent.length, 0);
 
+  process.env.CRON_SECRET = randomUUID();
+  process.env.GEMINI_API_KEY = "";
+  const job = (key:string) => cron(new Request("https://studio.invalid/api/cron/daily-pipeline", { headers:{Authorization:"Bearer "+key}}));
+  assert.equal((await job("incorrecta")).status,401);
+  assert.equal((await job(process.env.CRON_SECRET)).status,503);
+  assert.equal((await job(process.env.CRON_SECRET)).headers.get("cache-control"), "private, no-store");
   const signed = await artwork(request({ run_id: run, content_type: "image/webp" }));
   assert.equal(signed.status, 200);
   const { upload_url, reference } = await signed.json();
@@ -106,12 +113,12 @@ async function test() {
   assert.ok(reference.endsWith(".webp"));
   assert.equal((await dispatch(request(instruction))).status, 403);
   assert.equal((await receive(request(callback))).status, 200);
-  assert.equal(queued, true);
+  assert.equal(queued, false);
   queued = false;
   currentStage = "pending_approval";
   assert.equal((await receive(request(callback))).status, 200);
   assert.equal(queued, false);
-  assert.equal(sent.filter(path => path === "/recibir").length, 1);
+  assert.equal(sent.filter(path => path === "/recibir").length, 0);
   console.log("API verificada con datos simulados. Acceso, esquema, límites, webhooks y pausa de aprobación.");
 }
 

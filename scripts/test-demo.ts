@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { makeSeed } from "../data/seed";
-import { simulate } from "../lib/demo";
-import { day, dollars, instant, scope } from "../lib/studio";
-import type { Action, Format } from "../lib/types";
+import { makeSeed } from "../src/data/seed";
+import { simulate } from "../src/lib/demo";
+import { day, dollars, instant, scope } from "../src/lib/studio";
+import type { Action, Format } from "../src/lib/types";
 const source = makeSeed(),
   brand_id = source.brands[0].id;
 const start = scope(source, brand_id);
