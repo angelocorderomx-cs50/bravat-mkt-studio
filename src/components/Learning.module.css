@@ -243,6 +243,15 @@
     font-size: 12px;
   }
 }
+@media (max-width: 455px) {
+  .filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .filters > button > span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
   .switch span::before {
     transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
