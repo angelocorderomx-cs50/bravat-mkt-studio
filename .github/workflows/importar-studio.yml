@@ -1,0 +1,31 @@
+name: Importar historial de Studio
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/importar-studio.yml']
+permissions:
+  contents: write
+jobs:
+  importar:
+    if: github.repository == 'angelocorderomx-cs50/bravat-mkt-studio' && github.event.before == '3c5e6ab350252e4f424bbc04ef2f6a0bfb7f6e2e'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Comprobar e integrar historial sin sobrescribir cambios
+        run: |
+          set -euo pipefail
+          test "$(git ls-tree -r --name-only HEAD | wc -l)" -eq 3
+          echo 'a88a2afab57dbb851d892e4c604cd70af78d36e0a12d7508e7ca93ff53cfd230  Bravat-Studio-2.bundle' | sha256sum -c -
+          git bundle verify Bravat-Studio-2.bundle
+          git fetch ./Bravat-Studio-2.bundle refs/heads/main
+          src=$(git rev-parse FETCH_HEAD)
+          test "$src" = 40c59e17a114676c19dbc3bc83fa3fce96b9eee1
+          tree=$(git rev-parse "$src^{tree}")
+          test "$tree" = 8974afc8e46dace35af4af6f9eab930e5a08ecb7
+          git config user.name "$(git log -1 --format=%an HEAD)"
+          git config user.email "$(git log -1 --format=%ae HEAD)"
+          merged=$(git commit-tree "$tree" -p "$GITHUB_SHA" -p "$src" -m 'Integrar Bravat MKT Studio 2.0 con su historial de desarrollo')
+          git push origin "$merged:refs/heads/main"
