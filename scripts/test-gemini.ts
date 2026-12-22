@@ -63,6 +63,10 @@ async function test() {
   let calls = 0,
     status = 200;
   let output: unknown = { ideas };
+  let httpStatus = 200;
+  let interactionStatus = "completed";
+  let interacted = 0;
+  let expectedBrand = brand;
   let request:
     | {
         generationConfig: {
@@ -78,14 +82,69 @@ async function test() {
   globalThis.fetch = async (url, init) => {
     ++calls;
     requested = String(url);
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("x-goog-api-key"), key);
+    assert.equal(init?.redirect, "error");
+    const raw = String(init?.body);
+    assert.ok(!raw.includes(key) && !raw.includes("privado.invalid"));
+    if (
+      requested ===
+      "https://generativelanguage.googleapis.com/v1beta/interactions"
+    ) {
+      ++interacted;
+      assert.equal(headers.get("Api-Revision"), "2026-05-20");
+      const body = JSON.parse(raw);
+      if (httpStatus !== 200 && body.model === "gemini-4-hydrogen")
+        return new Response(null, { status: httpStatus });
+      assert.equal(body.model, "gemini-4-hydrogen");
+      assert.equal(body.store, false);
+      assert.equal(body.response_format.type, "text");
+      assert.equal(body.response_format.mime_type, "application/json");
+      assert.equal(body.response_format.schema.type, "object");
+      assert.equal(body.response_format.schema.additionalProperties, false);
+      assert.equal(body.generation_config.thinking_level, "low");
+      assert.equal(body.generation_config.max_output_tokens, 4096);
+      assert.equal(body.contents, undefined);
+      assert.equal(body.tools, undefined);
+      assert.equal(JSON.parse(body.input).guia, expectedBrand.brand_md);
+      assert.match(
+        body.system_instruction,
+        expectedBrand.slug === "bravat"
+          ? /única fuente permitida para precios/
+          : /captación de propietarios/,
+      );
+      const text = JSON.stringify(output);
+      return Response.json({
+        model: body.model,
+        status: interactionStatus,
+        steps: [
+          {
+            type: "model_output",
+            content: [{ type: "text", text: "Paso anterior" }],
+          },
+          { type: "thought", summary: "Ignorar" },
+          {
+            type: "model_output",
+            content: [
+              { type: "text", text: text.slice(0, 7) },
+              { type: "thought", text: "Ignorar" },
+              { type: "text", text: text.slice(7) },
+            ],
+          },
+        ],
+        usage: {
+          total_input_tokens: 1000,
+          total_output_tokens: 500,
+          total_thought_tokens: 100,
+          total_tokens: 1600,
+        },
+      });
+    }
     assert.match(
       requested,
       /^https:\/\/generativelanguage\.googleapis\.com\/v1beta\/models\/gemini-[a-z0-9.-]+:generateContent$/,
     );
-    assert.equal(new Headers(init?.headers).get("x-goog-api-key"), key);
-    assert.equal(init?.redirect, "error");
-    const raw = String(init?.body);
-    assert.ok(!raw.includes(key) && !raw.includes("privado.invalid"));
+    assert.equal(headers.get("Api-Revision"), null);
     request = JSON.parse(raw);
     assert.equal(
       request?.generationConfig.responseMimeType,
@@ -232,8 +291,86 @@ async function test() {
         error.status === 429 &&
         !error.message.includes(key),
     );
+    status = 200;
+    process.env.GEMINI_MODEL = "gemini-4-hydrogen";
+    output = { script: "El capital y el paseo de un asesor de APIT." };
+    const hydrogen = await generateStage(agent("creator"), brand, {
+      date,
+      piece,
+    });
+    assert.equal(interacted, 1);
+    assert.deepEqual(hydrogen.output, output);
+    assert.equal(hydrogen.model, "gemini-4-hydrogen");
+    assert.equal(hydrogen.tokens_input, 1000);
+    assert.equal(hydrogen.tokens_output, 600);
+    assert.equal(hydrogen.cost_usd, 0.006);
+    interactionStatus = "incomplete";
+    await assert.rejects(
+      generateStage(agent("creator"), brand, { date, piece }),
+      (error: unknown) =>
+        error instanceof GeminiOutputError && error.usage.cost_usd === 0.006,
+    );
+    interactionStatus = "completed";
+    output = copy;
+    const branded = await generateStage(agent("copy"), brand, { date, piece });
+    assert.equal(
+      (branded.output.copy_by_channel as Record<string, string>).instagram,
+      "Bravat Agencia Total",
+    );
+    output = { ...copy, hooks_ab: { a: "Prueba 30 días gratis", b: "Hoy" } };
+    await assert.rejects(
+      generateStage(agent("copy"), brand, { date, piece }),
+      GeminiOutputError,
+    );
+    output = {
+      ...direction,
+      brief: { ...brief, mensaje: "Solo $87521 MXN al mes" },
+    };
+    await assert.rejects(
+      generateStage(agent("director"), brand, { date, ideas }),
+      (error: unknown) =>
+        error instanceof GeminiOutputError && /precio/.test(error.message),
+    );
+    expectedBrand = corca;
+    for (const script of [
+      "Bravat Agencia Total",
+      "Casa en venta con 2 recámaras",
+      "Inversión por $870,000 MXN",
+    ]) {
+      output = { script };
+      await assert.rejects(
+        generateStage(agent("creator"), corca, {
+          date,
+          piece: { ...piece, brand_id: corca.id },
+        }),
+        GeminiOutputError,
+      );
+    }
+    output = { script: "Qué revisar antes de poner tu propiedad en venta." };
+    assert.deepEqual(
+      (await generateStage(agent("creator"), corca, { date })).output,
+      output,
+    );
+    assert.equal(interacted, 9);
+    httpStatus = 429;
+    await assert.rejects(
+      generateStage(agent("creator"), corca, { date }),
+      /cuota/,
+    );
+    assert.equal(interacted, 10);
+    httpStatus = 503;
+    const backup = await generateStage(agent("creator"), corca, { date });
+    assert.equal(backup.model, "gemini-3.5-flash-lite");
+    assert.match(requested, /gemini-3\.5-flash-lite:generateContent$/);
+    assert.equal(
+      JSON.parse(request.contents[0].parts[0].text).guia,
+      corca.brand_md,
+    );
+    assert.equal(backup.fallbackStatus, 503);
+    assert.deepEqual(backup.output, output);
+    assert.equal(interacted, 11);
     console.log(
-      "✓ Gemini simulado. Seis agentes, cuatro canales, correcciones, marcas, restricciones, cuota y costos.",
+      "✓ Gemini simulado. Interactions de Hydrogen, modelos anteriores, seis agentes, cuatro canales, correcciones, marcas, restricciones, cuota y costos.",
     );
   } finally {
     globalThis.fetch = original;
