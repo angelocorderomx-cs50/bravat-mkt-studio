@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { GenerateToday } from "./GenerateToday";
+"use client";
+
+import { useId, useState } from "react";
 import {
   AreaChart,
   Area,
@@ -8,66 +9,64 @@ import {
   Tooltip,
   XAxis,
   YAxis,
-  PieChart,
-  Pie,
-  Cell,
 } from "recharts";
 import {
   Inbox,
   CalendarCheck2,
   Send,
-  MousePointerClick,
-  CircleCheckBig,
   Wallet,
   ArrowRight,
   ChevronRight,
   CalendarDays,
-  ChevronDown,
   TriangleAlert,
-  Clock3,
   ChartNoAxesColumn,
   ArrowUpRight,
 } from "lucide-react";
-import {
-  Alerts,
-  Cover,
-  Empty,
-  Heading,
-  Networks,
-  Social,
-  TargetDate,
-  useStudio,
-} from "./ui";
+import { Cover, Heading, Networks, Social, TargetDate, useStudio } from "./ui";
 import {
   keys,
   channels,
   colors,
-  day,
+  tz,
   add,
-  monday,
   roles,
   dollars,
   dateLabel,
   formats,
   rate,
 } from "../lib/studio";
-const accents = [
-  "#338cbd",
-  "#60c2bd",
-  "#f4b462",
-  "#ae95d4",
-  "#9dc9e7",
-  "#546e9b",
-  "#d87a92",
-];
-const label = {
+import { issuesFor, scheduledToday } from "../lib/notifications";
+import { GenerateToday } from "./GenerateToday";
+import { Dropdown } from "./Dropdown";
+import styles from "./Dashboard.module.css";
+
+// El historial de costos puede incluir miles de intentos. Comparte el
+// formateador entre filas y cambios de filtro.
+const tij = new Intl.DateTimeFormat("sv-SE", { timeZone: tz });
+const day = (timestamp: string) => tij.format(new Date(timestamp));
+const fields = {
+  created: "Piezas creadas",
   clicks: "Clics",
   leads_generated: "Prospectos",
   impressions: "Impresiones",
 };
 const n = (v: number) => v.toLocaleString("es-MX");
-const money = (v: number) => dollars(v, v > 0 && v < .01 ? 4 : 2);
+const money = (v: number) => dollars(v, v > 0 && v < 0.01 ? 4 : 2);
+const periodOptions = [7, 30, 90].map((days) => ({
+  value: String(days),
+  label: days + " días",
+}));
+const channelOptions = [
+  { label: "Todos", value: "all" },
+  ...keys.map((c) => ({ value: c, label: channels[c] })),
+];
+const measureOptions = Object.entries(fields).map(([value, label]) => ({
+  value,
+  label,
+}));
+
 export function Dashboard() {
+  const state = useStudio();
   const {
     runs,
     metrics,
@@ -77,466 +76,416 @@ export function Dashboard() {
     brand,
     go,
     open,
-    alerts,
     db,
-    events,
-  } = useStudio();
-  const [days, period] = useState(30),
-    [field, view] = useState<keyof typeof label>("clicks"),
-    [network, setNetwork] = useState("all");
-  const start = add(today, -days + 1),
-    week = monday(today);
+    demo,
+    connections,
+  } = state;
+  const issue = issuesFor(state)[0];
+  const [days, setDays] = useState("30");
+  const [network, setNetwork] = useState("all");
+  const [field, setField] = useState<keyof typeof fields>(
+    metrics.length ? "clicks" : "created",
+  );
+  const gradient = useId();
+  const month = add(today, -29);
   const published = pieces.filter(
     (p) =>
+      p.status === "published" &&
       p.published_at &&
-      day(p.published_at) >= start &&
-      day(p.published_at) <= today &&
-      p.status === "published",
+      day(p.published_at) >= month &&
+      day(p.published_at) <= today,
   );
-  const scheduled = pieces.filter(
-    (p) =>
-      p.scheduled_for &&
-      day(p.scheduled_for) >= week &&
-      day(p.scheduled_for) < add(week, 7) &&
-      p.status === "scheduled",
-  );
-  const due = pending.filter((p) => p.target_date && p.target_date <= today);
-  const stats = metrics.filter(
-    (m) => m.recorded_at >= start && m.recorded_at <= today,
-  );
-  const chartStats = stats.filter((m) => network === "all" || m.channel === network);
-  const counts = keys
-    .map((c) => ({
-      c,
-      value: published.filter((p) => p.channels.includes(c)).length,
-    }))
-    .sort((a, b) => b.value - a.value);
-  const total = counts.reduce((a, b) => a + b.value, 0);
-  const pillars = Array.from(new Set(pieces.map((p) => p.pillar)))
-    .map((name) => {
-      const ids = new Set(
-        pieces.filter((p) => p.pillar === name).map((p) => p.id),
+  const scheduled = scheduledToday(pieces, today);
+  const spent = new Map<string, number>();
+  for (const run of runs) {
+    const date = day(run.created_at);
+    if (date >= month && date <= today)
+      spent.set(
+        run.agent_key,
+        (spent.get(run.agent_key) ?? 0) + Number(run.cost_usd),
       );
-      const rows = stats.filter((m) => ids.has(m.piece_id));
-      return {
-        name,
-        leads: rows.reduce((s, m) => s + m.leads_generated, 0),
-        clicks: rows.reduce((s, m) => s + m.clicks, 0),
-      };
-    })
-    .filter((x) => x.clicks || x.leads)
-    .sort((a, b) => b.leads - a.leads);
-  const spent = db.agents
-    .map((a, i) => ({
-      name: roles[a.key],
-      value: runs
-        .filter((r) => r.agent_key === a.key && day(r.created_at) >= start)
-        .reduce((s, r) => s + Number(r.cost_usd), 0),
-      fill: accents[i],
-    }))
+  }
+  const costs = db.agents
+    .map((a) => ({ name: roles[a.key], value: spent.get(a.key) ?? 0 }))
+    .filter((a) => a.value > 0)
     .sort((a, b) => b.value - a.value);
-  const cost = spent.reduce((s, r) => s + r.value, 0);
-  const decisions = pieces
-    .map(
-      (p) =>
-        events
-          .filter((e) => e.piece_id === p.id &&
-            (e.action === "approved" || e.action === "rejected"))
-          .sort(
-            (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at),
-          )[0],
-    )
-    .filter((e) => e && day(e.created_at) >= start);
-  const ok = decisions.filter((e) => e.action === "approved").length;
-  const clicks = stats.reduce((s, m) => s + m.clicks, 0),
-    leads = stats.reduce((s, m) => s + m.leads_generated, 0);
-  const points = Array.from(
-    { length: days === 7 ? 7 : days === 30 ? 10 : 15 },
-    (_, i) => {
-      const step = days === 7 ? 1 : days === 30 ? 3 : 6,
-        from = add(start, step * i),
-        end = add(from, step - 1);
-      const group = chartStats.filter(
-        (m) => m.recorded_at >= from && m.recorded_at <= end,
-      );
-      return {
-        date: dateLabel(from),
-        value: group.reduce((s, m) => s + m[field], 0),
-        range:
-          from === end
-            ? dateLabel(from)
-            : dateLabel(from) + " – " + dateLabel(end),
-      };
-    },
-  );
+  const cost = costs.reduce((s, row) => s + row.value, 0);
   const kpis = [
     {
-      title: "Por aprobar",
-      v: pending.length,
-      detail: due.length ? due.length + " con fecha límite hoy o antes" : "En la bandeja",
+      label: "Por aprobar",
+      value: n(pending.length),
       Icon: Inbox,
-      color: "orange",
       page: "aprobaciones",
     },
     {
-      title: "Programadas",
-      v: scheduled.length,
-      detail: "Esta semana",
+      label: "Programadas hoy",
+      value: n(scheduled.length),
       Icon: CalendarCheck2,
-      color: "purple",
       page: "calendario",
     },
     {
-      title: "Publicadas",
-      v: published.length,
-      detail: "Últimos " + days + " días",
+      label: "Publicadas (30d)",
+      value: n(published.length),
       Icon: Send,
-      color: "blue",
       page: "pipeline",
     },
     {
-      title: "Prospectos",
-      v: n(leads),
-      detail: n(clicks) + " clics",
-      Icon: MousePointerClick,
-      color: "green",
-      page: "calendario",
-    },
-    {
-      title: "Tasa de aprobación",
-      v: decisions.length ? Math.round((ok * 100) / decisions.length) + "%" : "—",
-      detail: decisions.length ? ok + " de " + decisions.length + " resueltas" : "Sin decisiones",
-      Icon: CircleCheckBig,
-      color: "green",
-      page: "aprobaciones",
-    },
-    {
-      title: "Costo de agentes",
-      v: money(cost),
-      detail: money(cost * rate) + " MXN",
+      label: "Costo agentes",
+      value: money(cost),
       Icon: Wallet,
-      color: "blue",
       page: "agentes",
     },
   ];
+
+  const start = add(today, 1 - Number(days));
+  const byDay = new Map<string, number>();
+  const record = (date: string, value: number) => {
+    if (date >= start && date <= today)
+      byDay.set(date, (byDay.get(date) ?? 0) + value);
+  };
+  if (field === "created") {
+    for (const p of pieces)
+      if (network === "all" || p.channels.some((c) => c === network))
+        record(day(p.created_at), 1);
+  } else {
+    for (const m of metrics)
+      if (network === "all" || network === m.channel)
+        record(m.recorded_at, m[field]);
+  }
+  const step = days === "7" ? 1 : days === "30" ? 3 : 6;
+  const points = Array.from({ length: Number(days) / step }, (_, i) => {
+    const from = add(start, i * step),
+      end = add(from, step - 1);
+    let value = 0;
+    for (let j = 0; j < step; j++) value += byDay.get(add(from, j)) ?? 0;
+    return {
+      date: dateLabel(from),
+      range:
+        step === 1 ? dateLabel(from) : dateLabel(from) + " – " + dateLabel(end),
+      value,
+    };
+  });
+  const total = points.reduce((sum, p) => sum + p.value, 0);
+  const counts = keys.map((c) => ({
+    c,
+    value: published.filter((p) =>
+      p.buffer_selected_channels?.length
+        ? p.buffer_post_ids?.[c]
+        : p.channels.includes(c),
+    ).length,
+  }));
+  const max = Math.max(...counts.map((c) => c.value), 1);
+  const byPillar = new Map<string, number>();
+  const pillars = new Map(pieces.map((p) => [p.id, p.pillar]));
+  for (const m of metrics) {
+    const pillar = pillars.get(m.piece_id);
+    if (
+      pillar &&
+      m.recorded_at >= month &&
+      m.recorded_at <= today &&
+      m.leads_generated > 0
+    )
+      byPillar.set(pillar, (byPillar.get(pillar) ?? 0) + m.leads_generated);
+  }
+  const leads = [...byPillar].sort((a, b) => b[1] - a[1]).slice(0, 4);
   return (
     <>
-      <Heading
-        title="Resumen ejecutivo"
-        sub={"Actividad de marketing de " + brand.name}
-      >
-        <label className="pick">
-          <CalendarDays size={16} />
-          <select
-            aria-label="Periodo de análisis"
-            value={days}
-            onChange={(e) => period(+e.target.value)}
-          >
-            {[7, 30, 90].map((d) => (
-              <option key={d} value={d}>
-                Últimos {d} días
-              </option>
-            ))}
-          </select>
-          <ChevronDown size={14} />
-        </label>
-        <GenerateToday />
+      <Heading title="Resumen ejecutivo" sub={dateLabel(today, true)}>
+        {brand.slug === "bravat" && !demo && connections.gemini && (
+          <GenerateToday />
+        )}
       </Heading>
-      <div className="kpis">
-        {kpis.map(({ title, v, detail, Icon, color, page }, i) => (
+      <div className={styles.kpis}>
+        {kpis.map(({ label, value, Icon, page }) => (
           <button
-            onClick={() => {
-              if (i !== 3) return go(page);
-              view("leads_generated");
-              setNetwork("all");
-              document.getElementById("rendimiento")?.scrollIntoView({ block: "nearest" });
-            }}
-            key={title}
-            className="card kpi"
+            type="button"
+            key={label}
+            className={"card " + styles.kpi}
+            onClick={() => go(page)}
             title={
-              i === 5
-                ? "Tipo de cambio de referencia · " + rate + " MXN por USD"
+              page === "agentes"
+                ? "Últimos 30 días · " + money(cost * rate) + " MXN estimados"
                 : undefined
             }
           >
-            <div>
-              <span className={"tile " + color}>
-                <Icon />
-              </span>
-              {title}
-            </div>
+            <span>{label}</span>
             <strong>
-              {v}
-              {i === 5 && <small> USD</small>}
+              {value}
+              {page === "agentes" && <small> USD</small>}
             </strong>
-            <span>{detail}</span>
+            <span className={styles.tile}>
+              <Icon size={19} aria-hidden />
+            </span>
           </button>
         ))}
       </div>
-      <div className="overview">
-        <section className="card graph" id="rendimiento">
-          <div className="between graphHead">
+      {issue && (
+        <button
+          type="button"
+          className={styles.issue}
+          onClick={() => (issue.piece ? open(issue.piece) : go(issue.target))}
+        >
+          <TriangleAlert size={17} aria-hidden />
+          <strong>{issue.title}</strong>
+          <span>
+            {issue.piece
+              ? "Ver pieza"
+              : issue.target === "ajustes"
+                ? "Configurar"
+                : "Ver registro"}{" "}
+            <ChevronRight size={15} aria-hidden />
+          </span>
+        </button>
+      )}
+
+      <div className={styles.grid}>
+        <section className={"card " + styles.chartCard}>
+          <div className={styles.bar}>
             <h2>Rendimiento</h2>
-            <div className="flex items-center gap-2 flex-wrap">
-              <label className="pick compact">
-                <select
-                  aria-label="Canal de rendimiento"
-                  value={network}
-                  onChange={(e) => setNetwork(e.target.value)}
-                >
-                  <option value="all">Todos los canales</option>
-                  {keys.map(c => (
-                    <option key={c} value={c}>{channels[c]}</option>
-                  ))}
-                </select>
-                <ChevronDown size={14} />
-              </label>
-              <label className="pick compact">
-                <select
-                  aria-label="Indicador de rendimiento"
-                  value={field}
-                  onChange={(e) => view(e.target.value as keyof typeof label)}
-                >
-                  {Object.entries(label).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown size={14} />
-              </label>
+            <Dropdown
+              label="Periodo de análisis"
+              value={days}
+              onChange={setDays}
+              options={periodOptions}
+              leading={<CalendarDays size={15} />}
+              align="end"
+            />
+          </div>
+          <div className={styles.filters}>
+            <strong>{byDay.size ? n(total) : "—"}</strong>
+            <div>
+              <Dropdown
+                label="Indicador de rendimiento"
+                value={field}
+                onChange={(v) => setField(v as keyof typeof fields)}
+                options={measureOptions}
+              />
+              <Dropdown
+                label="Canal de rendimiento"
+                value={network}
+                onChange={setNetwork}
+                options={channelOptions}
+                align="end"
+              />
             </div>
           </div>
-          <div className="total">
-            {n(points.reduce((s, p) => s + p.value, 0))}
-            <span>
-              {label[field].toLowerCase()} en {days} días
-            </span>
-          </div>
-          <div className="chart" aria-label={"Evolución de " + label[field].toLowerCase()}>
-            {chartStats.length === 0 ? (
-              <div className="chartBlank">
-                <ChartNoAxesColumn size={30} aria-hidden />
-                <p>Aún no hay métricas para este periodo y canal.</p>
+          <div
+            className={styles.chart}
+            aria-label={fields[field] + " por fecha"}
+          >
+            {!byDay.size ? (
+              <div className={styles.empty}>
+                <ChartNoAxesColumn aria-hidden size={23} />
+                Sin datos en este periodo
               </div>
             ) : (
               <ResponsiveContainer
                 width="100%"
                 height="100%"
                 minWidth={0}
-                initialDimension={{ width: 480, height: 190 }}
+                initialDimension={{ width: 440, height: 182 }}
               >
                 <AreaChart
                   data={points}
-                  margin={{ top: 12, right: 18, bottom: 2, left: -15 }}
+                  margin={{ top: 8, right: 18, bottom: 0, left: -12 }}
                 >
                   <defs>
-                    <linearGradient id="ocean" x1="0" x2="0" y1="0" y2="1">
-                      <stop offset="0%" stopColor="#38a1d9" stopOpacity={0.28} />
-                      <stop offset="98%" stopColor="#64b9e0" stopOpacity={0.02} />
+                    <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
+                      <stop
+                        offset="0%"
+                        stopColor="#3089ba"
+                        stopOpacity={0.22}
+                      />
+                      <stop
+                        offset="100%"
+                        stopColor="#3089ba"
+                        stopOpacity={0.01}
+                      />
                     </linearGradient>
                   </defs>
                   <CartesianGrid
                     vertical={false}
-                    stroke="#e2edf4"
-                    strokeDasharray="4 4"
+                    stroke="#e4eff7"
+                    strokeDasharray="3 5"
                   />
                   <XAxis
                     dataKey="date"
-                    tickLine={false}
                     axisLine={false}
-                    tickMargin={11}
-                    minTickGap={22}
+                    tickLine={false}
+                    tickMargin={9}
+                    minTickGap={25}
                     tick={{ fontSize: 11, fill: "#4d677e" }}
                   />
                   <YAxis
-                    tickLine={false}
-                    axisLine={false}
+                    tickCount={3}
                     allowDecimals={false}
-                    tickMargin={9}
+                    axisLine={false}
+                    tickLine={false}
+                    tickMargin={8}
                     tick={{ fontSize: 11, fill: "#4d677e" }}
+                    tickFormatter={(v: number) =>
+                      v >= 1000
+                        ? v.toLocaleString("es-MX", { notation: "compact" })
+                        : n(v)
+                    }
                   />
                   <Tooltip
-                    cursor={{ stroke: "#92c9e7", strokeDasharray: "4 3" }}
+                    isAnimationActive={false}
+                    cursor={{ stroke: "#90c5e3", strokeDasharray: "3 4" }}
                     content={({ active, payload }) =>
                       active && payload?.length ? (
-                        <div className="chartBubble">
+                        <div className={styles.tooltip}>
                           {payload[0].payload.range}
                           <strong>
-                            {n(Number(payload[0].value))}{" "}
-                            {label[field].toLowerCase()}
+                            {fields[field]} · {n(Number(payload[0].value))}
                           </strong>
                         </div>
                       ) : null
                     }
                   />
                   <Area
-                    name={label[field]}
+                    name={fields[field]}
                     dataKey="value"
-                    fill="url(#ocean)"
-                    type="monotone"
-                    stroke="#3089ba"
-                    strokeWidth={3}
-                    dot={{ r: 3.5, fill: "#fff", strokeWidth: 2 }}
-                    activeDot={{ r: 6 }}
                     isAnimationActive={false}
+                    type="monotone"
+                    fill={"url(#" + gradient + ")"}
+                    stroke="#3089ba"
+                    strokeWidth={2.5}
+                    dot={false}
+                    activeDot={{
+                      r: 5,
+                      fill: "#3089ba",
+                      stroke: "#fff",
+                      strokeWidth: 2,
+                    }}
                   />
                 </AreaChart>
               </ResponsiveContainer>
             )}
           </div>
         </section>
-        <section className="card priority">
-          <div className="between">
-            <h2>
-              Por aprobar <b className="bubble">{pending.length}</b>
-            </h2>
-            <button className="textBtn" onClick={() => go("aprobaciones")}>
-              Ver todas <ArrowRight />
+        <section className={"card " + styles.queue}>
+          <div className={styles.bar}>
+            <h2>Por revisar</h2>
+            <button
+              type="button"
+              className="textBtn"
+              onClick={() => go("aprobaciones")}
+            >
+              Ver bandeja <ArrowRight aria-hidden />
             </button>
           </div>
           {pending.length ? (
             pending.slice(0, 3).map((p) => (
-              <button key={p.id} className="pieceLink" onClick={() => open(p)}>
+              <button
+                type="button"
+                className={styles.piece}
+                title="Revisar"
+                key={p.id}
+                onClick={() => open(p)}
+              >
                 <Cover p={p} />
-                <div>
+                <span>
                   <strong>{p.title}</strong>
                   <small>
                     <Networks list={p.channels} />
                     <span>{formats[p.format]}</span>
-                    <i />
                     <TargetDate p={p} />
                   </small>
-                </div>
-                <ChevronRight size={16} />
+                </span>
+                <ChevronRight size={16} aria-hidden />
               </button>
             ))
           ) : (
-            <div className="empty pendingBlank">
-              <Inbox size={28} aria-hidden />
-              <p>No hay piezas pendientes de revisión.</p>
-              <button className="textBtn" onClick={() => go("tendencias")}>
-                Ver tendencias <ArrowRight />
-              </button>
+            <div className={styles.empty}>
+              <Inbox size={22} aria-hidden />
+              Bandeja al día
             </div>
           )}
         </section>
       </div>
-      <div className="lower">
-        <section className="card">
-          <h2>Publicaciones por canal</h2>
-          <div className="distribution">
-            <div className="ring">
-              <ResponsiveContainer
-                width="100%"
-                height="100%"
-                minWidth={0}
-                initialDimension={{ width: 130, height: 130 }}
+      <div className={styles.breakdown}>
+        <section className={"card " + styles.summary}>
+          <div className={styles.bar}>
+            <h2>Publicaciones por canal</h2>
+            <small>30 días</small>
+          </div>
+          {counts.map(({ c, value }) => (
+            <div
+              key={c}
+              className={styles.row}
+              title={channels[c] + " · " + n(value)}
+            >
+              <span>
+                <Social c={c} />
+                {channels[c]}
+              </span>
+              <span className={styles.track}>
+                <span
+                  style={{
+                    backgroundColor: colors[c],
+                    width: (100 * value) / max + "%",
+                  }}
+                />
+              </span>
+              <strong>{n(value)}</strong>
+            </div>
+          ))}
+        </section>
+        {leads.length > 0 && (
+          <section className={"card " + styles.summary}>
+            <div className={styles.bar}>
+              <h2>Prospectos por pilar</h2>
+              <small>30 días</small>
+            </div>
+            {leads.map(([name, value]) => (
+              <div
+                className={styles.row}
+                key={name}
+                title={name + " · " + n(value)}
               >
-                <PieChart>
-                  <Pie
-                    data={total ? counts : [{ value: 1, c: "gbp" as const }]}
-                    dataKey="value"
-                    innerRadius="72%"
-                    outerRadius="98%"
-                    strokeWidth={1.5}
-                    paddingAngle={total ? 2 : 0}
-                    cornerRadius={3}
-                    startAngle={90}
-                    endAngle={-270}
-                    isAnimationActive={false}
-                  >
-                    {counts.map((x) => (
-                      <Cell key={x.c} fill={total ? colors[x.c] : "#e3ecf2"} />
-                    ))}
-                  </Pie>
-                </PieChart>
-              </ResponsiveContainer>
-              <div>
-                <strong>{total}</strong>
-                <small>Envíos</small>
-              </div>
-            </div>
-            <div className="legend">
-              {counts.map(({ c, value }) => (
-                <div key={c}>
-                  <i
-                    className="h-2 w-2 rounded-full"
-                    style={{ background: colors[c] }}
-                  />
-                  <Social c={c} />
-                  <span>{c === "gbp" ? "Google" : channels[c]}</span>
-                  <strong>{value}</strong>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-        <section className="card">
-          <div className="between">
-            <h2>Rendimiento por pilar</h2>
-            <ChartNoAxesColumn size={18} />
-          </div>
-          {pillars.length ? (
-            <div className="pillar">
-              {pillars.map((p, i) => (
-                <div key={i} title={n(p.clicks) + " clics"}>
-                  <div className="between">
-                    <span>{p.name}</span>
-                    <strong>{p.leads} {p.leads === 1 ? "prospecto" : "prospectos"}</strong>
-                  </div>
-                  <div className="track">
-                    <i
-                      style={{
-                        backgroundColor: accents[i % 7],
-                        width:
-                          (p.leads * 100) / Math.max(1, pillars[0].leads) + "%",
-                      }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <Empty>Aún no hay métricas.</Empty>
-          )}
-        </section>
-        <section className="card">
-          <div className="between">
-            <h2>Gasto por agente</h2>
-            <button className="textBtn" onClick={() => go("agentes")}>
-              USD <ArrowUpRight />
-            </button>
-          </div>
-          <div className="spending">
-            {spent.map((x) => (
-              <div key={x.name}>
-                <span>{x.name}</span>
-                <div className="track">
-                  <i
-                    style={{
-                      width: (x.value * 100) / (spent[0].value || 1) + "%",
-                    }}
-                  />
-                </div>
-                <strong>{money(x.value)}</strong>
+                <span>{name}</span>
+                <span className={styles.track}>
+                  <span style={{ width: (100 * value) / leads[0][1] + "%" }} />
+                </span>
+                <strong>{n(value)}</strong>
               </div>
             ))}
+          </section>
+        )}
+        <section className={"card " + styles.summary}>
+          <div className={styles.bar}>
+            <h2>Gasto por agente</h2>
+            <button
+              type="button"
+              className="textBtn"
+              onClick={() => go("agentes")}
+              aria-label="Ver costos en Agentes"
+            >
+              USD · 30 días <ArrowUpRight aria-hidden />
+            </button>
           </div>
+          {costs.length ? (
+            costs.map(({ name, value }) => (
+              <div
+                key={name}
+                className={styles.row}
+                title={name + " · " + money(value) + " USD"}
+              >
+                <span>{name}</span>
+                <span className={styles.track}>
+                  <span
+                    style={{ width: (100 * value) / costs[0].value + "%" }}
+                  />
+                </span>
+                <strong>{money(value)}</strong>
+              </div>
+            ))
+          ) : (
+            <div className={styles.empty}>Sin costos registrados</div>
+          )}
         </section>
       </div>
-      <section className="card quick">
-        <div className="between">
-          <h2>
-            <TriangleAlert size={18} /> Alertas rápidas{" "}
-            <b className="bubble">{alerts.length}</b>
-          </h2>
-          <span className="muted flex items-center gap-2">
-            <Clock3 size={14} /> {dateLabel(today, true)}
-          </span>
-        </div>
-        <Alerts limit={3} />
-      </section>
     </>
   );
 }

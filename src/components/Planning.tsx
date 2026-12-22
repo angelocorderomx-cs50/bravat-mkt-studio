@@ -5,7 +5,6 @@ import {
   ArrowRight,
   ArrowUpRight,
   CalendarDays,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircleCheck,
@@ -42,6 +41,7 @@ import {
   tz,
 } from "../lib/studio";
 import type { Channel, Format, Piece, Status, Trend } from "../lib/types";
+import { Dropdown } from "./Dropdown";
 import "./planning.css";
 
 type FilterValue = Channel | "";
@@ -53,22 +53,17 @@ function ChannelFilter({
   change: (v: FilterValue) => void;
 }) {
   return (
-    <label className="pl-select">
-      <Filter size={15} />
-      <select
-        value={value}
-        onChange={(e) => change(e.target.value as FilterValue)}
-        aria-label="Filtrar por canal"
-      >
-        <option value="">Todos los canales</option>
-        {keys.map((key) => (
-          <option key={key} value={key}>
-            {channels[key]}
-          </option>
-        ))}
-      </select>
-      <ChevronDown size={15} />
-    </label>
+    <Dropdown
+      className="pl-filter"
+      leading={<Filter size={15} />}
+      label="Filtrar por canal"
+      value={value}
+      onChange={(v) => change(v as FilterValue)}
+      options={[
+        { value: "", label: "Todos los canales" },
+        ...keys.map((key) => ({ value: key, label: channels[key] })),
+      ]}
+    />
   );
 }
 
@@ -134,11 +129,12 @@ function BoardCard({ piece: p }: { piece: Piece }) {
           <CalendarDays size={14} />
           {p.target_date === today ? "Hoy" : dateLabel(p.target_date)}
         </span>
-        <span className="pl-row">
-          <MessagesSquare size={14} />
-          {p.revision_count}{" "}
-          {p.revision_count === 1 ? "revisión" : "revisiones"}
-        </span>
+        {p.revision_count > 0 && (
+          <span className="pl-row">
+            <MessagesSquare size={14} />
+            {p.revision_count} rev.
+          </span>
+        )}
       </span>
     </button>
   );
@@ -182,8 +178,7 @@ export function Pipeline() {
           " · " +
           filtered.length +
           " " +
-          (filtered.length === 1 ? "pieza" : "piezas") +
-          " en el flujo editorial"
+          (filtered.length === 1 ? "pieza" : "piezas")
         }
       >
         <ChannelFilter value={channel} change={filter} />
@@ -193,23 +188,19 @@ export function Pipeline() {
         </button>
       </Heading>
       <div className="pl-row pl-spread pl-controls">
-        <label className="pl-select">
-          <select
-            aria-label="Ir a una etapa"
-            value=""
-            onChange={(e) => jump(Number(e.target.value))}
-          >
-            <option value="" disabled>
-              Ir a una etapa
-            </option>
-            {lanes.map(({ status, items }, i) => (
-              <option key={status} value={i}>
-                {stages[status]} ({items.length})
-              </option>
-            ))}
-          </select>
-          <ChevronDown size={15} />
-        </label>
+        <Dropdown
+          label="Ir a una etapa"
+          value=""
+          disabled={!filtered.length}
+          onChange={(v) => jump(Number(v))}
+          options={[
+            { value: "", label: "Ir a etapa", disabled: true },
+            ...lanes.map(({ status, items }, i) => ({
+              value: String(i),
+              label: stages[status] + " (" + items.length + ")",
+            })),
+          ]}
+        />
         <div className="pl-row">
           <button
             className="btn pl-square"
@@ -544,7 +535,7 @@ export function Calendar() {
         )}
         {!weekly && (
           <small className="pl-hint">
-            Toca una fecha para ver todas sus piezas.
+            Selecciona un día para ver sus piezas.
           </small>
         )}
       </div>
@@ -596,7 +587,7 @@ function Convert({ trend, close }: { trend: Trend; close: () => void }) {
         goal: goal.trim(),
         target_date: target,
       },
-      "Pieza asignada al director de marketing.",
+      "Pieza asignada.",
     );
     if (ok) {
       close();
@@ -624,16 +615,15 @@ function Convert({ trend, close }: { trend: Trend; close: () => void }) {
         <div className="pl-fields">
           <label>
             Formato
-            <select
+            <Dropdown
+              label="Formato"
               value={format}
-              onChange={(e) => choose(e.target.value as Format)}
-            >
-              {(Object.keys(formats) as Format[]).map((f) => (
-                <option key={f} value={f}>
-                  {formats[f]}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => choose(v as Format)}
+              options={(Object.keys(formats) as Format[]).map((f) => ({
+                label: formats[f],
+                value: f,
+              }))}
+            />
           </label>
           <label>
             Fecha objetivo
@@ -677,11 +667,9 @@ function Convert({ trend, close }: { trend: Trend; close: () => void }) {
             <small className="red">Selecciona al menos un canal.</small>
           )}
         </fieldset>
-        <p>El director de marketing recibirá la idea para preparar el brief.</p>
         {error && (
           <p className="red" role="alert">
-            No se confirmó la creación. Cierra esta ventana y revisa si la idea
-            sigue disponible.
+            No se confirmó la creación. Revisa el tablero.
           </p>
         )}
         <div className="pl-row pl-actions">
@@ -788,14 +776,7 @@ export function Ideas() {
   }
   return (
     <>
-      <Heading
-        title="Tendencias e ideas"
-        sub={
-          "Temas sugeridos para " +
-          brand.name +
-          " por el agente de investigación."
-        }
-      >
+      <Heading title="Tendencias" sub={"Ideas para " + brand.name}>
         <button
           className="primary"
           onClick={research}
@@ -811,7 +792,7 @@ export function Ideas() {
             ? "Activa al investigador desde Agentes y costos."
             : offline
               ? "Configura la clave de Gemini para generar ideas."
-              : "Hay una investigación en curso. Las ideas aparecerán al terminar."}
+              : "Buscando ideas…"}
         </p>
       )}
       <div className="pl-row pl-controls pl-spread">
@@ -829,17 +810,17 @@ export function Ideas() {
         </div>
         <div className="pl-row pl-filters">
           <ChannelFilter value={channel} change={filter} />
-          <label className="pl-select">
-            <select
-              aria-label="Orden de las tendencias"
-              value={recent ? "recent" : "score"}
-              onChange={(e) => sort(e.target.value === "recent")}
-            >
-              <option value="score">Mayor impacto</option>
-              <option value="recent">Más recientes</option>
-            </select>
-            <ChevronDown size={15} />
-          </label>
+          <Dropdown
+            className="pl-filter"
+            label="Orden de las tendencias"
+            value={recent ? "recent" : "score"}
+            onChange={(v) => sort(v === "recent")}
+            options={[
+              { value: "score", label: "Mayor impacto" },
+              { value: "recent", label: "Más recientes" },
+            ]}
+            align="end"
+          />
         </div>
       </div>
       {shown.length ? (
@@ -855,7 +836,11 @@ export function Ideas() {
                       <Networks list={t.channel_fit} />
                       <small>
                         {dateLabel(t.created_at)}
-                        {t.is_sample ? " · Ejemplo" : !url ? " · Propuesta de IA" : ""}
+                        {t.is_sample
+                          ? " · Ejemplo"
+                          : !url
+                            ? " · Propuesta de IA"
+                            : ""}
                       </small>
                     </div>
                     <h2>{t.title}</h2>
@@ -908,8 +893,8 @@ export function Ideas() {
           {channel
             ? "No hay ideas de este canal."
             : used
-              ? "Todavía no has convertido ninguna idea."
-              : "Solicita una investigación para recibir ideas nuevas."}
+              ? "Sin ideas convertidas."
+              : "Solicita una investigación."}
         </Empty>
       )}
       {picked && <Convert trend={picked} close={() => show(null)} />}

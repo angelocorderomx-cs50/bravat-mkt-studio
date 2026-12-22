@@ -49,11 +49,6 @@
 .mg-field > button {
   flex-shrink: 0;
 }
-.mg-controls select {
-  width: auto;
-  min-width: 0;
-  max-width: 100%;
-}
 .mg-icon {
   flex: 0 0 auto;
   width: 40px;
@@ -491,10 +486,6 @@
     width: 100%;
     gap: 6px;
   }
-  .mg-controls select {
-    padding: 9px 5px;
-    font-size: 12px;
-  }
   .mg-service {
     grid-template-columns: 40px minmax(0, 1fr);
     gap: 7px 10px;
@@ -541,5 +532,19 @@
   .mg-account-form .mg-buttons {
     flex-direction: column-reverse;
     align-items: stretch;
+  }
+}
+
+.mg-tabs.mg-switch {
+  width: fit-content;
+  margin-bottom: 18px;
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .mg-grid .mg-agent {
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .mg-grid .mg-agent:hover {
+    border-color: var(--blue-border);
+    transform: translateY(-1px);
   }
 }

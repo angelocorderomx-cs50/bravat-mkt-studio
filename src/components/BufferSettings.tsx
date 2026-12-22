@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Activity, CircleCheck, LoaderCircle, RefreshCw } from "lucide-react";
+import { Dropdown } from "./Dropdown";
 import { Social, useStudio } from "./ui";
 import { logoUrl } from "../lib/logos";
 import type { Brand, BufferConnection, BufferNetwork } from "../lib/types";
@@ -58,19 +59,18 @@ function confirmation(body: RequestBody, result: Channels) {
   if (result.message) return result.message;
   if (body.action === "test") {
     return result.verified
-      ? "Conexión con Buffer verificada."
+      ? "Conexión verificada."
       : "No se pudo verificar la conexión con Buffer.";
   }
   if (body.action === "assign") {
-    if (!body.channelId)
-      return "Cuenta desvinculada. Puedes publicar el contenido manualmente.";
+    if (!body.channelId) return "Cuenta desvinculada.";
     return body.enabled
-      ? "Publicación activada. Solo se enviarán piezas que se aprueben y programen."
-      : "Cuenta vinculada en pausa. Activa la publicación cuando esté lista.";
+      ? "Canal activo. Requiere aprobación."
+      : "Cuenta vinculada en pausa.";
   }
   return result.connections.some((c) => c.status === "connected")
-    ? "Canales sincronizados. Selecciona únicamente las cuentas de Bravat."
-    : "No hay canales compatibles activos. Conecta una cuenta en Buffer y vuelve a sincronizar.";
+    ? "Canales sincronizados."
+    : "Conecta un canal en Buffer y sincroniza.";
 }
 
 function accountLabel(channel: BufferConnection) {
@@ -151,32 +151,30 @@ function BrandChannels({
                 {enabled ? "Activa" : connected ? "En pausa" : "Inactiva"}
               </span>
             </button>
-            <select
-              aria-label={"Cuenta de Buffer para " + name}
-              className={styles.select}
+            <Dropdown
+              label={"Cuenta de Buffer para " + name}
+              className={styles.account}
               disabled={disabled || !data.configured || !choices.length}
               value={selected?.channel_id ?? ""}
-              onChange={(e) => assign(e.target.value || null, false)}
-              title={selected ? accountLabel(selected) : undefined}
-            >
-              <option value="">
-                {selected
-                  ? "Desvincular cuenta"
-                  : choices.length
-                    ? "Elegir cuenta de Buffer"
-                    : "Sin cuenta vinculada"}
-              </option>
-              {choices.map((item) => (
-                <option
-                  key={item.channel_id}
-                  value={item.channel_id}
-                  disabled={item.status !== "connected"}
-                >
-                  {accountLabel(item)}
-                  {item.status !== "connected" && " · Desconectada"}
-                </option>
-              ))}
-            </select>
+              onChange={(value) => assign(value || null, false)}
+              options={[
+                {
+                  value: "",
+                  label: selected
+                    ? "Desvincular cuenta"
+                    : choices.length
+                      ? "Elegir cuenta"
+                      : "Sin cuenta vinculada",
+                },
+                ...choices.map((item) => ({
+                  value: item.channel_id,
+                  disabled: item.status !== "connected",
+                  label:
+                    accountLabel(item) +
+                    (item.status !== "connected" ? " · Desconectada" : ""),
+                })),
+              ]}
+            />
             <div className={styles.labels}>
               {connected && (
                 <small className={styles.connected}>
@@ -199,11 +197,10 @@ function BrandChannels({
   );
 }
 
-const scopeNotice =
-  "Buffer es exclusivo de Bravat. Grupo Corca queda fuera de la publicación en Buffer.";
+const scopeNotice = "Buffer solo publica para Bravat.";
 
 export function BufferSettings() {
-  const { brand, db, switchBrand } = useStudio();
+  const { brand, db } = useStudio();
   const bravat = db.brands.find((b) => b.slug === "bravat" && b.active);
   if (!bravat || brand.id !== bravat.id) {
     return (
@@ -213,18 +210,9 @@ export function BufferSettings() {
       >
         <div className={styles.top}>
           <div>
-            <h2 id="buffer-settings">Canales y Conexiones</h2>
+            <h2 id="buffer-settings">Canales y conexiones</h2>
             <p className={styles.scope}>{scopeNotice}</p>
           </div>
-          {bravat && (
-            <button
-              className="btn"
-              type="button"
-              onClick={() => switchBrand(bravat.id)}
-            >
-              Ver canales de Bravat
-            </button>
-          )}
         </div>
       </section>
     );
@@ -300,9 +288,7 @@ function BravatSettings({ bravat }: { bravat: Brand }) {
   const status = demo
     ? "Demostración"
     : !data
-      ? pending
-        ? "Consultando…"
-        : "Sin verificar"
+      ? "Sin verificar"
       : !data.configured
         ? "Falta llave en Vercel"
         : verified
@@ -316,12 +302,16 @@ function BravatSettings({ bravat }: { bravat: Brand }) {
     >
       <div className={styles.top}>
         <div className={styles.title}>
-          <h2 id="buffer-settings">Canales y Conexiones</h2>
-          <span
-            className={"mg-tag " + (verified ? "mg-succeeded" : "mg-paused")}
-          >
-            Buffer · {status}
-          </span>
+          <h2 id="buffer-settings">Canales y conexiones</h2>
+          {pending === "load" ? (
+            <span className={styles.loadingTag + " shimmer"} aria-hidden />
+          ) : (
+            <span
+              className={"mg-tag " + (verified ? "mg-succeeded" : "mg-paused")}
+            >
+              Buffer · {status}
+            </span>
+          )}
         </div>
         <div className={styles.actions}>
           <button
@@ -335,7 +325,7 @@ function BravatSettings({ bravat }: { bravat: Brand }) {
             ) : (
               <Activity size={16} />
             )}
-            {data || pending ? "Probar conexión" : "Volver a cargar"}
+            {data || pending ? "Probar conexión" : "Reintentar"}
           </button>
           <button
             type="button"
@@ -347,34 +337,24 @@ function BravatSettings({ bravat }: { bravat: Brand }) {
               size={16}
               className={pending === "sync" ? "animate-spin" : undefined}
             />
-            {pending === "sync"
-              ? "Sincronizando…"
-              : "Sincronizar canales de Buffer"}
+            {pending === "sync" ? "Sincronizando…" : "Sincronizar canales"}
           </button>
         </div>
       </div>
-      <p className={styles.scope}>{scopeNotice}</p>
       {demo ? (
-        <p>
-          En esta demostración puedes revisar los canales de Bravat. Los canales
-          reales se administran en la versión privada.
-        </p>
+        <p>Solo lectura en demostración.</p>
       ) : data && !data.configured ? (
         <p>
-          Configura <code>BUFFER_API_KEY</code> en Vercel y vuelve a desplegar
-          Studio. Mientras tanto puedes copiar el texto de cada canal en
-          Aprobaciones.
+          Agrega <code>BUFFER_API_KEY</code> en Vercel. Mientras tanto, copia el
+          texto en Aprobaciones.
         </p>
       ) : data && !admin ? (
         <p>
-          Como Director Creativo puedes probar la conexión y programar las
-          piezas que apruebes. Administración gestiona las cuentas.
+          Administración vincula las cuentas. El Director Creativo aprueba y
+          programa.
         </p>
       ) : data ? (
-        <p>
-          Sincroniza y elige la cuenta de Bravat para cada red. Las cuentas
-          nuevas quedan en pausa hasta que las actives.
-        </p>
+        <p>Solo Bravat. Las cuentas nuevas quedan en pausa.</p>
       ) : null}
       <div className={styles.feedback} aria-live="polite">
         {error ? (
@@ -387,6 +367,21 @@ function BravatSettings({ bravat }: { bravat: Brand }) {
           <p className="notice">{message}</p>
         ) : null}
       </div>
+      {pending === "load" && (
+        <div
+          className={styles.brand}
+          role="group"
+          aria-label="Cuentas de Buffer"
+          aria-busy
+        >
+          <div className={styles.brandTitle + " shimmer"} />
+          {networks.map(([key]) => (
+            <div key={key} className={styles.channel}>
+              <span className={styles.loadingChannel + " shimmer"} />
+            </div>
+          ))}
+        </div>
+      )}
       {data && (
         <>
           <div aria-busy={!!pending}>
@@ -398,9 +393,7 @@ function BravatSettings({ bravat }: { bravat: Brand }) {
             />
           </div>
           <small>
-            Si un canal queda fuera de tu plan o está en pausa, usa «Copiar copy
-            del canal» en Aprobaciones. Pausarlo aquí no cancela las
-            publicaciones ya programadas en Buffer.
+            Pausar un canal no cancela publicaciones ya programadas.
           </small>
         </>
       )}

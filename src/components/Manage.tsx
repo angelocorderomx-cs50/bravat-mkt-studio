@@ -1,5 +1,7 @@
 "use client";
 
+import { Dropdown } from "./Dropdown";
+import { Learning } from "./Learning";
 import { BufferSettings } from "./BufferSettings";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
@@ -168,9 +170,8 @@ function AgentEditor({ agent, close }: { agent: Agent; close: () => void }) {
           />
           {agent.key !== "smm" && (
             <small className="mg-model">
-              Usa {defaultModel} para seguir el modelo de Vercel (
-              {connections.model || defaultModel}) o escribe otro identificador
-              que empiece con gemini-.
+              {defaultModel} usa el modelo de Vercel (
+              {connections.model || defaultModel}).
             </small>
           )}
         </label>
@@ -187,8 +188,7 @@ function AgentEditor({ agent, close }: { agent: Agent; close: () => void }) {
         </label>
         {agent.key === "smm" && (
           <p className="notice">
-            Solo se puede programar una pieza con la aprobación vigente del
-            Director Creativo.
+            Solo el Director Creativo aprueba la programación.
           </p>
         )}
         <div>
@@ -279,7 +279,54 @@ function RunDetails({ run, close }: { run: Run; close: () => void }) {
   );
 }
 
+function learningTab() {
+  return (
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("tab") === "aprendizaje"
+  );
+}
 export function Agents() {
+  const [learning, setLearning] = useState(learningTab);
+  useEffect(() => {
+    const changed = () => setLearning(learningTab());
+    window.addEventListener("popstate", changed);
+    return () => window.removeEventListener("popstate", changed);
+  }, []);
+  function choose(next: boolean) {
+    const url = new URL(window.location.href);
+    if (next) url.searchParams.set("tab", "aprendizaje");
+    else url.searchParams.delete("tab");
+    window.history.replaceState(window.history.state, "", url);
+    setLearning(next);
+  }
+  return (
+    <>
+      <div
+        className="mg-tabs mg-switch"
+        role="group"
+        aria-label="Vista de agentes"
+      >
+        <button
+          type="button"
+          aria-pressed={!learning}
+          onClick={() => choose(false)}
+        >
+          Agentes
+        </button>
+        <button
+          type="button"
+          aria-pressed={learning}
+          onClick={() => choose(true)}
+        >
+          Aprendizaje
+        </button>
+      </div>
+      {learning ? <Learning /> : <AgentList />}
+    </>
+  );
+}
+
+function AgentList() {
   const { db, runs, brand, connections } = useStudio();
   const [editing, edit] = useState<Agent | null>(null);
   const [selected, inspect] = useState<Run | null>(null);
@@ -298,17 +345,18 @@ export function Agents() {
     setAgent(key);
     setStatus("");
     setPage(0);
-    log.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+    log.current?.scrollIntoView({
+      block: "start",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "instant"
+        : "smooth",
+    });
   }
   return (
     <>
       <Heading
         title="Agentes y costos"
-        sub={
-          "Actividad de " +
-          brand.name +
-          " · Costos estimados en dólares estadounidenses."
-        }
+        sub={brand.name + " · Costos estimados en USD"}
       />
       <div className="mg-grid">
         {db.agents.map((a) => {
@@ -361,7 +409,7 @@ export function Agents() {
               <small>
                 {own.length
                   ? "Última · " + dateLabel(own[0].created_at, false, true)
-                  : "Sin actividad registrada"}
+                  : "Sin actividad"}
               </small>
               <div className="mg-line">
                 <button
@@ -391,10 +439,7 @@ export function Agents() {
             <strong>{dollars(cost, cost > 0 && cost < 0.01 ? 4 : 2)}</strong>{" "}
             USD<p>≈ {peso(cost)} MXN</p>
           </div>
-          <small>
-            Tipo de cambio de referencia de {rate.toLocaleString("es-MX")} MXN
-            por dólar.
-          </small>
+          <small>1 USD ≈ {rate.toLocaleString("es-MX")} MXN</small>
           <div className="mg-line">
             <span>
               {db.agents.filter((a) => a.is_active).length} de{" "}
@@ -411,36 +456,37 @@ export function Agents() {
             <small>Horario de Tijuana · Costos estimados en USD</small>
           </div>
           <div className="mg-controls">
-            <select
-              aria-label="Filtrar por agente"
+            <Dropdown
+              label="Filtrar por agente"
               value={agent}
-              onChange={(e) => {
-                setAgent(e.target.value);
+              onChange={(value) => {
+                setAgent(value);
                 setPage(0);
               }}
-            >
-              <option value="">Todos los agentes</option>
-              {db.agents.map((a) => (
-                <option key={a.key} value={a.key}>
-                  {roles[a.key]}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="Filtrar por resultado"
+              options={[
+                { value: "", label: "Todos los agentes" },
+                ...db.agents.map((a) => ({
+                  value: a.key,
+                  label: roles[a.key],
+                })),
+              ]}
+            />
+            <Dropdown
+              label="Filtrar por resultado"
               value={status}
-              onChange={(e) => {
-                setStatus(e.target.value);
+              onChange={(value) => {
+                setStatus(value);
                 setPage(0);
               }}
-            >
-              <option value="">Todos los estados</option>
-              {Object.entries(runState).map(([key, name]) => (
-                <option key={key} value={key}>
-                  {name}
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: "", label: "Todos los estados" },
+                ...Object.entries(runState).map(([value, label]) => ({
+                  value,
+                  label,
+                })),
+              ]}
+              align="end"
+            />
           </div>
         </div>
         {filtered.length ? (
@@ -697,10 +743,10 @@ function BrandLogo() {
         </div>
         <p>
           {pending
-            ? "Al guardar, este logo aparecerá en las piezas nuevas y pendientes. Las aprobadas conservarán su logo original."
+            ? "Se aplicará a piezas nuevas y pendientes."
             : current
-              ? "El logo se aplica a las piezas nuevas y pendientes. Las aprobadas conservan su logo original."
-              : "Hace falta el logo para aprobar piezas de esta marca."}
+              ? "Las piezas aprobadas conservan su logo original."
+              : "Sube un logo antes de aprobar."}
         </p>
         {editable ? (
           <>
@@ -754,10 +800,7 @@ function BrandLogo() {
                   </button>
                 </>
               ) : (
-                <small>
-                  PNG, JPG o WebP de hasta 2 MB. Recomendamos un PNG
-                  transparente que se distinga sobre blanco.
-                </small>
+                <small>PNG, JPG o WebP · Máximo 2 MB</small>
               )}
             </div>
             {pending && (
@@ -769,7 +812,7 @@ function BrandLogo() {
         ) : (
           <small>
             {demo
-              ? "La carga de logos está desactivada en la demostración."
+              ? "Logo de demostración."
               : "El administrador puede actualizar el logo."}
           </small>
         )}
@@ -868,7 +911,7 @@ export function BrandPage() {
     <form onSubmit={save}>
       <Heading
         title="Guía de marca"
-        sub={"Reglas de " + brand.name + " para el equipo de marketing."}
+        sub={brand.name + " · Identidad y redacción"}
       >
         {changed && (
           <button type="button" className="btn" onClick={undo}>
@@ -891,10 +934,7 @@ export function BrandPage() {
           </div>
           <p>{focus.advice}</p>
           {brand.slug === "grupo-corca" && !focus.noListing && (
-            <small>
-              Sin ficha oficial, el estudio evita publicar precios, direcciones
-              o características de propiedades.
-            </small>
+            <small>Los datos de inmuebles requieren ficha oficial.</small>
           )}
         </section>
       )}
@@ -1124,14 +1164,9 @@ function TestEmail() {
         <h2>Avisos de revisión</h2>
         <Mail size={20} />
       </div>
-      <p>
-        Al terminar la generación, el Director Creativo recibe un resumen por
-        marca y un enlace a la bandeja. Solo su cuenta puede cambiar el destino
-        de estos avisos en <strong>Mi cuenta</strong>.
-      </p>
+      <p>El Director Creativo recibe las piezas por correo.</p>
       <small>
-        El correo de prueba siempre se envía a <code>REVIEWER_EMAIL</code>. No
-        cambia piezas ni registra aprobaciones.
+        Las pruebas se envían a <code>REVIEWER_EMAIL</code>.
       </small>
       <button
         className="btn"
@@ -1145,7 +1180,7 @@ function TestEmail() {
         ) : (
           <Send size={16} />
         )}
-        {sending ? "Enviando prueba…" : "Enviar correo de prueba"}
+        {sending ? "Enviando prueba…" : "Enviar prueba"}
       </button>
       {result ? (
         <p
@@ -1196,7 +1231,7 @@ function VerifyGemini() {
   return (
     <div className="stack">
       <button type="button" className="btn" disabled={pending} onClick={verify}>
-        {pending ? "Consultando Google…" : "Verificar modelos de Gemini"}
+        {pending ? "Consultando Google…" : "Verificar modelos"}
       </button>
       {result && (
         <p className={result.ok ? "notice" : "notice red"} role="status">
@@ -1240,10 +1275,7 @@ export function Settings() {
   ];
   return (
     <>
-      <Heading
-        title="Ajustes"
-        sub="Acceso y automatización de Bravat y Grupo Corca."
-      >
+      <Heading title="Ajustes" sub="Acceso y automatización.">
         {!demo && (
           <button className="btn" onClick={refresh}>
             <RotateCcw size={16} />
@@ -1259,23 +1291,14 @@ export function Settings() {
               <h2>Generación diaria</h2>
               <Clock3 size={20} />
             </div>
-            <p>
-              Gemini prepara una pieza de Bravat y la deja en la bandeja de
-              aprobación. La generación diaria de Grupo Corca está en pausa.
-            </p>
+            <p>Una pieza diaria para Bravat. Grupo Corca en pausa.</p>
             <div className="mg-schedule">
               <strong>15:00 UTC</strong>
-              <span>
-                En Tijuana, a las 7:00 a. m. en invierno y a las 8:00 a. m. en
-                verano.
-              </span>
+              <span>Tijuana · 7 a. m. en invierno y 8 a. m. en verano</span>
             </div>
             <GenerateToday />
             {!demo && !connections.cron && (
-              <small>
-                Agrega CRON_SECRET en Vercel para habilitar la ejecución
-                automática.
-              </small>
+              <small>Configura CRON_SECRET en Vercel.</small>
             )}
           </section>
           <TestEmail />
@@ -1293,10 +1316,7 @@ export function Settings() {
                     : "Administrador"}
                 </span>
               </div>
-              <p>
-                Solo el Director Creativo puede aprobar contenido para su
-                publicación.
-              </p>
+              <p>Solo el Director Creativo aprueba publicaciones.</p>
             </section>
           )}
         </div>
@@ -1329,25 +1349,13 @@ export function Settings() {
               </div>
             ))}
             {!demo && connections.gemini && <VerifyGemini />}
-            {demo ? (
-              <p className="notice">
-                Las tareas de demostración se guardan en este navegador.
-              </p>
-            ) : (
-              <small>
-                La configuración indica si están guardadas las llaves. Genera
-                una pieza o envía una prueba para confirmar el acceso.
-              </small>
-            )}
+            {demo && <small>Los cambios se guardan en este navegador.</small>}
           </section>
           {!demo && <Account />}
           {demo && (
             <section className="card stack">
               <h2>Datos de demostración</h2>
-              <p>
-                Restaura los ejemplos de las dos marcas en este navegador. Se
-                perderán las modificaciones locales.
-              </p>
+              <p>Restaura ambas marcas. Se perderán los cambios locales.</p>
               <button className="btn mg-reset" onClick={() => ask(true)}>
                 <RotateCcw size={15} />
                 Restaurar ejemplos
@@ -1363,8 +1371,7 @@ export function Settings() {
         >
           <div className="stack">
             <p>
-              Se reemplazarán todas las piezas, decisiones, guías y ajustes
-              locales de ambas marcas. Este cambio no se puede deshacer.
+              Se borrarán los cambios locales de ambas marcas. Es irreversible.
             </p>
             <div className="mg-buttons">
               <button className="btn" onClick={() => ask(false)}>

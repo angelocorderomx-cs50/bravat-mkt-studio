@@ -1,0 +1,127 @@
+.trigger,
+.menu {
+  box-sizing: border-box;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.35;
+  text-align: left;
+  border: 1px solid rgba(23, 50, 75, 0.12);
+  background: #fff;
+  background: rgba(255, 255, 255, 0.96);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  box-shadow:
+    0 2px 5px rgba(23, 50, 75, 0.04),
+    inset 0 1px 0 #fff;
+}
+.trigger {
+  display: inline-flex;
+  align-items: center;
+  padding: 12px 14px;
+  gap: 9px;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 13px;
+  vertical-align: middle;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+label > .trigger {
+  width: 100%;
+  margin-top: 6px;
+}
+.trigger:not(:disabled):hover {
+  border-color: var(--blue-border);
+}
+.trigger[aria-expanded="true"] {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px var(--blue-soft);
+}
+.trigger:disabled {
+  cursor: not-allowed;
+  color: var(--ink-soft);
+  background: var(--bg-soft);
+}
+.text {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.trigger svg,
+.option svg {
+  flex-shrink: 0;
+}
+.arrow {
+  margin-left: auto;
+  color: var(--ink-soft);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.trigger[aria-expanded="true"] .arrow {
+  transform: rotate(180deg);
+}
+.menu {
+  position: fixed;
+  z-index: 1100;
+  inset: auto;
+  width: max-content;
+  max-height: 320px;
+  height: auto;
+  padding: 5px;
+  margin: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  border-radius: 16px;
+  box-shadow:
+    0 16px 42px rgba(23, 50, 75, 0.13),
+    0 3px 8px rgba(23, 50, 75, 0.05),
+    inset 0 1px 0 #fff;
+  animation: appear 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.option {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 11px 12px;
+  min-height: 42px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.option > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.option[aria-selected="true"] {
+  color: var(--blue-dark);
+  font-weight: 650;
+}
+.option[data-focused="true"] {
+  background: var(--blue-soft);
+}
+.option[aria-disabled="true"] {
+  color: var(--ink-soft);
+  background: var(--bg-soft);
+  cursor: not-allowed;
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .menu {
+    animation: none;
+  }
+  .trigger,
+  .arrow {
+    transition: none;
+  }
+}

@@ -6,7 +6,7 @@ import { Modal, useStudio } from "./ui";
 
 const titles = {
   password: "Establecer contraseña",
-  email: "Cambiar correo de acceso",
+  email: "Cambiar correo",
   notifications: "Correo para avisos",
 };
 const actions = {
@@ -118,18 +118,13 @@ export function Account() {
           <PenLine /> Editar
         </button>
       </div>
-      <small>
-        Solo el Director Creativo puede aprobar contenido para su publicación.
-      </small>
+      <small>Solo el Director Creativo aprueba publicaciones.</small>
       {field && (
         <Modal title={titles[field]} close={close}>
           <form onSubmit={submit} className="stack mg-account-form">
             {field === "password" ? (
               <>
-                <p>
-                  Puedes establecer una nueva contraseña durante los primeros 30
-                  minutos después de iniciar sesión.
-                </p>
+                <p>Cámbiala en los primeros 30 minutos de la sesión.</p>
                 <label>
                   Nueva contraseña
                   <input
@@ -158,10 +153,10 @@ export function Account() {
               <>
                 <p>
                   {field === "email"
-                    ? "Confirma el cambio desde tu correo actual y el nuevo. Conservas tu rol y tu historial."
+                    ? "Confirma el cambio en ambos correos."
                     : user.role === "supervisor"
-                      ? "Las nuevas piezas se avisarán a este correo cuando Resend esté activo. Tu correo de acceso seguirá igual."
-                      : "Esta preferencia personal no modifica el destino del Director Creativo ni el correo de acceso."}
+                      ? "Con Resend activo, aquí recibirás avisos. Tu acceso no cambia."
+                      : "Tu acceso y los avisos del Director Creativo no cambian."}
                 </p>
                 <label>
                   {field === "email"

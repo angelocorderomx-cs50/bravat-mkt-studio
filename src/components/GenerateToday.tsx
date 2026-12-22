@@ -28,11 +28,11 @@ export function GenerateToday() {
   const hintId = useId();
   const hint =
     brand.slug !== "bravat"
-      ? "Generación diaria en pausa. Selecciona Bravat para generar."
+      ? "Generación disponible para Bravat."
       : demo
-        ? "Simulación · La generación con IA está desactivada."
+        ? "Disponible en producción."
         : !connections.gemini
-          ? "Agrega GEMINI_API_KEY en Vercel y vuelve a desplegar."
+          ? "Falta configurar Gemini."
           : "";
 
   async function generate() {
@@ -83,7 +83,7 @@ export function GenerateToday() {
         ) : (
           <Sparkles size={17} />
         )}
-        {generating ? "Generando para Bravat…" : "Generar piezas de hoy ahora"}
+        {generating ? "Generando…" : "Generar piezas"}
       </button>
       {hint && <small id={hintId}>{hint}</small>}
     </div>
