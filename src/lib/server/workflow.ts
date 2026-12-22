@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import type { z } from "zod";
-import type { Action, Connections, Piece } from "../types";
+import type { Action, Brand, Connections, Piece } from "../types";
+import { brandIssues } from "../brandRules";
 import type { updateBody } from "./contracts";
 import { signReferences } from "./files";
 import { ApiError } from "./http";
@@ -63,6 +64,38 @@ export async function mutate(
     !/^gemini-[a-z0-9][a-z0-9.-]{0,125}$/.test(action.model_name)
   )
     throw new ApiError(400, "Indica un modelo válido de Gemini.");
+  if (action.type === "review" && action.action === "approved") {
+    const current = await db
+      .from("content_pieces")
+      .select("*")
+      .eq("id", action.piece_id)
+      .eq("status", "pending_approval")
+      .eq("updated_at", action.expected_updated_at)
+      .maybeSingle();
+    if (current.error || !current.data)
+      throw new ApiError(
+        409,
+        "La pieza cambió. Actualiza la bandeja antes de decidir.",
+      );
+    const piece = current.data as Piece;
+    const config = await db
+      .from("brands")
+      .select("*")
+      .eq("id", piece.brand_id)
+      .eq("active", true)
+      .single();
+    if (config.error || !config.data)
+      throw new ApiError(
+        409,
+        "No se pudo verificar la guía vigente de la marca.",
+      );
+    const issues = brandIssues(config.data as Brand, piece);
+    if (issues.length)
+      throw new ApiError(
+        409,
+        "Corrige la pieza antes de aprobarla. " + issues.join(" "),
+      );
+  }
   const { data, error } = await db.rpc("studio_action", {
     p_user_id: userId,
     p_action: action,

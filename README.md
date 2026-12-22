@@ -24,6 +24,14 @@ where id = 'UUID_DE_LA_SUPERVISORA'::uuid and email_confirmed_at is not null;
 
 La cuenta de administración usa el rol `admin`. Solo se admite una cuenta por rol. Mantén el registro público desactivado. En **Authentication → URL Configuration** indica la URL del estudio y permite el retorno a `/ajustes`. Para recibir cambios de correo y enlaces de recuperación fuera del equipo de Supabase, configura [SMTP](https://supabase.com/docs/guides/auth/auth-smtp) en Auth. Puedes utilizar el dominio de Resend para ello. El envío editorial y el correo de Auth son configuraciones distintas.
 
+## Guías activas y control de marca
+
+La fuente vigente de cada marca es su registro privado en Supabase. La guía completa, los cierres permitidos, los términos restringidos y la paleta se consultan al iniciar cada tarea. La demostración utiliza datos ficticios independientes. Si creas una base nueva, carga los documentos aprobados de cada marca antes de activar la generación.
+
+En producción, `GEMINI_MODEL=gemini-4-hydrogen` usa la API Interactions de Google con almacenamiento de la interacción desactivado. Ante HTTP 500, 502, 503 o 504 se utiliza `gemini-3.5-flash-lite` mediante generateContent. Si persiste un error temporal se espacian los intentos con esperas de 1, 2, 4 y 8 segundos más una fracción aleatoria. Se permiten hasta cuatro llamadas de respaldo y 55 segundos en total por etapa. Se conservan la guía, las validaciones y la revisión humana. La bitácora registra el modelo utilizado. No se cambia de modelo por falta de permisos o cuota. El identificador de agente heredado `gemini-2.5-flash` sigue el modelo general de Vercel. Los agentes con un modelo personalizado conservan esa selección. Guarda `GEMINI_API_KEY` como secreto exclusivo de producción y vuelve a desplegar cuando lo cambies.
+
+En **Guía de marca** aparece el enfoque de hoy. Los porcentajes de la sección «Mix semanal» orientan la rotación a lo largo de varios días. Sin una ficha verificada, los turnos de propiedades de Grupo Corca proponen orientación para una visita o una consulta local. En Bravat los importes se cotejan con las líneas de los planes en la guía. Mantén los cierres de la sección «CTAs aprobados» sincronizados con los campos de la derecha al editar la guía. Si un texto infringe las reglas, pide al agente que corrija la pieza antes de aprobar. Estas comprobaciones no sustituyen el criterio de la supervisora.
+
 ## Cómo funciona
 
 - Vercel llama a `GET /api/cron/daily-pipeline` a las **15:00 UTC** de cada día. Equivale a las 7 de la mañana de Tijuana en invierno y a las 8 en verano. El horario efectivo depende de la precisión del plan. Se comprueba `Authorization: Bearer <CRON_SECRET>` en el servidor. El botón usa POST en la misma ruta y comprueba la sesión personal.

@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { day } from "../studio";
+import { editorialDay } from "../editorial";
+import { brandIssues } from "../brandRules";
 import type { Agent, AgentKey, Brand, Channel, Piece, Trend } from "../types";
 import { sendReviewEmail } from "../email";
 import { generateStage, GeminiOutputError, type Idea } from "./gemini";
@@ -69,7 +71,28 @@ async function execute(
   input: Omit<Input, "date"> = {},
 ) {
   const { db, brand, agents, user, lease, date } = ctx;
-  const agent = getAgent(agents, key);
+  const baseAgent = getAgent(agents, key);
+  const focus = lease ? editorialDay(brand, date) : null;
+  const agent = !focus
+    ? baseAgent
+    : {
+        ...baseAgent,
+        system_prompt: [
+          baseAgent.system_prompt,
+          "Pilar editorial para hoy: " + focus.name + ". " + focus.advice,
+          "Usa esa línea editorial en las tres ideas y conserva el pilar elegido en el brief y las adaptaciones.",
+          focus.noListing
+            ? "No hay ficha de propiedad ni evidencia de disponibilidad. Sustituye el anuncio por orientación local, sin prometer una oferta."
+            : "",
+          focus.preferred
+            ? "Cierre sugerido para la rotación, solo si es pertinente: " +
+              focus.preferred
+            : "",
+          "Selecciona solo un cierre autorizado y devuélvelo completo en cta. Evita duplicarlo en los textos por canal.",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+      };
   const started = Date.now();
   const { data: run, error } = await db
     .from("agent_runs")
@@ -92,10 +115,14 @@ async function execute(
   check(error, "No se pudo iniciar el registro del agente.");
   if (!run) throw new ApiError(503, "Falta el registro del agente.");
   try {
-    const { model, output, ...usage } = await generateStage(agent, brand, {
-      ...input,
-      date,
-    });
+    const { model, output, fallbackStatus, ...usage } = await generateStage(
+      agent,
+      brand,
+      {
+        ...input,
+        date,
+      },
+    );
     const { error: writeError } = await db
       .from("agent_runs")
       .update({
@@ -104,12 +131,17 @@ async function execute(
         output,
         status: "succeeded",
         output_stage: input.note ? "pending_approval" : stage[key],
-        output_preview: String(
-          output.title ??
-            output.script ??
-            output.cta ??
-            output.design_notes ??
-            "Ideas de contenido",
+        output_preview: (
+          (fallbackStatus
+            ? `Hydrogen HTTP ${fallbackStatus} · Respaldo Flash-Lite · `
+            : "") +
+          String(
+            output.title ??
+              output.script ??
+              output.cta ??
+              output.design_notes ??
+              "Ideas de contenido",
+          )
         ).slice(0, 240),
       })
       .eq("id", run.id)
@@ -186,6 +218,8 @@ async function draft(ctx: Context) {
       brand_id: brand.id,
       channels: media,
     });
+    const issues = brandIssues(brand, { ...brief, ...copy });
+    if (issues.length) throw new ApiError(409, issues.join(" "));
     const { data: id, error: commit } = await db.rpc("finish_studio_day", {
       p_brand: brand.id,
       p_day: date,
@@ -282,16 +316,14 @@ export async function runSelected(
   const ctx: Context = { db, user, agents, brand: brandRow.data, date: day() };
   if (key === "researcher" && !pieceId) {
     const ideas = await research(ctx);
-    const { error } = await db
-      .from("trends")
-      .insert(
-        ideas.map((i) => ({
-          ...i,
-          source_url: "",
-          channel_fit: media,
-          brand_id: brandId,
-        })),
-      );
+    const { error } = await db.from("trends").insert(
+      ideas.map((i) => ({
+        ...i,
+        source_url: "",
+        channel_fit: media,
+        brand_id: brandId,
+      })),
+    );
     check(error, "No se pudieron guardar las ideas.");
     return { ok: true as const };
   }
