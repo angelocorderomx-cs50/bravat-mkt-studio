@@ -3,8 +3,11 @@ import { randomUUID } from "node:crypto";
 import { makeSeed } from "../src/data/seed";
 import {
   generateStage,
+  GeminiError,
   GeminiOutputError,
+  modelFor,
   type Idea,
+  type RetryAttempt,
 } from "../src/lib/server/gemini";
 import { ApiError } from "../src/lib/server/http";
 import type { AgentKey, Piece } from "../src/lib/types";
@@ -60,11 +63,27 @@ const copy = {
 
 async function test() {
   const key = randomUUID();
-  let calls = 0,
-    status = 200;
+  let calls = 0;
   let output: unknown = { ideas };
-  let httpStatus = 200;
-  let pendingFlashFailures = 0;
+  const failures: { status: number; message?: string; retryAfter?: string }[] =
+    [];
+  const attempts: RetryAttempt[] = [];
+  const delays: number[] = [];
+  const timeline: string[] = [];
+  let clock = Date.UTC(2026, 11, 22);
+  const now = Date.now;
+  const timer = globalThis.setTimeout;
+  const registerRetry = async (attempt: RetryAttempt) => {
+    await Promise.resolve();
+    attempts.push(attempt);
+    timeline.push("registrado");
+  };
+  const reset = () => {
+    assert.equal(failures.length, 0);
+    attempts.length = 0;
+    delays.length = 0;
+    timeline.length = 0;
+  };
   let interactionStatus = "completed";
   let interacted = 0;
   let expectedBrand = brand;
@@ -80,14 +99,36 @@ async function test() {
   let requested = "";
   const original = globalThis.fetch;
   const env = { ...process.env };
+  Date.now = () => clock;
+  globalThis.setTimeout = ((fn: () => void, ms: number) => {
+    delays.push(ms);
+    timeline.push("espera");
+    clock += ms;
+    fn();
+  }) as unknown as typeof setTimeout;
   globalThis.fetch = async (url, init) => {
     ++calls;
+    clock += 1000;
+    timeline.push("solicitud");
     requested = String(url);
     const headers = new Headers(init?.headers);
     assert.equal(headers.get("x-goog-api-key"), key);
     assert.equal(init?.redirect, "error");
     const raw = String(init?.body);
     assert.ok(!raw.includes(key) && !raw.includes("privado.invalid"));
+    const failure = failures.shift();
+    if (failure) {
+      if (!failure.status) throw Error("Falla de red " + key);
+      return Response.json(
+        { error: { message: failure.message, details: [{ secret: key }] } },
+        {
+          status: failure.status,
+          headers: failure.retryAfter
+            ? { "Retry-After": failure.retryAfter }
+            : {},
+        },
+      );
+    }
     if (
       requested ===
       "https://generativelanguage.googleapis.com/v1beta/interactions"
@@ -95,8 +136,6 @@ async function test() {
       ++interacted;
       assert.equal(headers.get("Api-Revision"), "2026-05-20");
       const body = JSON.parse(raw);
-      if (httpStatus !== 200 && body.model === "gemini-4-hydrogen")
-        return new Response(null, { status: httpStatus });
       assert.equal(body.model, "gemini-4-hydrogen");
       assert.equal(body.store, false);
       assert.equal(body.response_format.type, "text");
@@ -151,11 +190,6 @@ async function test() {
       request?.generationConfig.responseMimeType,
       "application/json",
     );
-    if (pendingFlashFailures > 0) {
-      pendingFlashFailures--;
-      return new Response(null, { status: 503 });
-    }
-    if (status !== 200) return Response.json({ error: key }, { status });
     return Response.json({
       candidates: [
         {
@@ -181,6 +215,7 @@ async function test() {
   };
   try {
     delete process.env.GEMINI_MODEL;
+    delete process.env.GEMINI_FALLBACK_MODEL;
     delete process.env.GEMINI_API_KEY;
     await assert.rejects(
       generateStage(agent("researcher"), brand, { date }),
@@ -206,7 +241,7 @@ async function test() {
       { date },
     );
     assert.deepEqual(result.output, { ideas });
-    assert.match(requested, /gemini-2\.5-flash:/);
+    assert.match(requested, /gemini-3\.5-flash-lite:/);
     assert.equal(result.model, "gemini-3.5-flash-lite");
     assert.equal(result.tokens_input, 1000);
     assert.equal(result.tokens_output, 600);
@@ -215,6 +250,25 @@ async function test() {
     assert.equal(
       JSON.parse(request.contents[0].parts[0].text).guia,
       brand.brand_md,
+    );
+    process.env.GEMINI_MODEL = "  gemini-3.1-flash-lite ";
+    for (const model_name of [
+      "",
+      "gemini-2.5-flash",
+      "gemini-3.5-flash-lite",
+    ]) {
+      assert.equal(
+        modelFor({ ...agent("creator"), model_name }),
+        "gemini-3.1-flash-lite",
+      );
+    }
+    assert.equal(
+      modelFor({ ...agent("creator"), model_name: "gemini-3.6-flash" }),
+      "gemini-3.6-flash",
+    );
+    assert.throws(
+      () => modelFor({ ...agent("creator"), model_name: "gemini-x?clave=1" }),
+      ApiError,
     );
     process.env.GEMINI_MODEL = "gemini-3.5-flash-lite";
     output = direction;
@@ -252,7 +306,7 @@ async function test() {
       );
       assert.equal(
         JSON.parse(request.contents[0].parts[0].text)
-          .correccion_de_la_supervisora,
+          .correccion_del_director_creativo,
         note,
       );
     }
@@ -288,15 +342,6 @@ async function test() {
       generateStage(agent("creator"), brand, { date, piece }),
       GeminiOutputError,
     );
-    status = 429;
-    await assert.rejects(
-      generateStage(agent("creator"), brand, { date, piece }),
-      (error: unknown) =>
-        error instanceof ApiError &&
-        error.status === 429 &&
-        !error.message.includes(key),
-    );
-    status = 200;
     process.env.GEMINI_MODEL = "gemini-4-hydrogen";
     output = { script: "El capital y el paseo de un asesor de APIT." };
     const hydrogen = await generateStage(agent("creator"), brand, {
@@ -357,32 +402,189 @@ async function test() {
       output,
     );
     assert.equal(interacted, 9);
-    httpStatus = 429;
-    await assert.rejects(
-      generateStage(agent("creator"), corca, { date }),
-      /cuota/,
+    const hydrogenName = "gemini-4-hydrogen";
+    const flashName = "gemini-3.5-flash-lite";
+    const generate = (deadline?: number) =>
+      generateStage(agent("creator"), corca, { date }, registerRetry, deadline);
+    const rejectHttp = async (
+      status: number,
+      message: string,
+      deadline?: number,
+      model = hydrogenName,
+    ) =>
+      assert.rejects(
+        generate(deadline),
+        (error: unknown) =>
+          error instanceof GeminiError &&
+          error.model === model &&
+          error.duration_ms === 1000 &&
+          error.message === "HTTP " + status + ": " + message &&
+          !error.message.includes(key),
+      );
+    const quota = { status: 429, message: "Resource exhausted, please retry." };
+    const busy = { status: 503, message: "The model is overloaded." };
+    // La misma solicitud inicial y tres reintentos sin respaldo implícito.
+    reset();
+    failures.push(quota, quota, quota, quota);
+    await rejectHttp(429, quota.message);
+    assert.deepEqual(delays, [8000, 16000, 32000]);
+    assert.equal(attempts.length, 3);
+    for (const attempt of attempts) {
+      assert.deepEqual(attempt, {
+        model: hydrogenName,
+        nextModel: hydrogenName,
+        duration_ms: 1000,
+        error_message: "HTTP 429: " + quota.message,
+      });
+    }
+    assert.deepEqual(timeline, [
+      "solicitud",
+      ...Array(3).fill(["registrado", "espera", "solicitud"]).flat(),
+    ]);
+
+    reset();
+    process.env.GEMINI_FALLBACK_MODEL = flashName;
+    failures.push(
+      { ...busy, retryAfter: "13" },
+      { ...busy, retryAfter: new Date(clock + 36000).toUTCString() },
+      { ...busy, retryAfter: "1" },
+      busy,
     );
-    assert.equal(interacted, 10);
-    httpStatus = 503;
-    pendingFlashFailures = 1;
+    await rejectHttp(503, busy.message);
+    assert.deepEqual(delays, [13000, 21000, 32000]);
+    assert.equal(attempts.length, 3);
+    assert.ok(
+      attempts.every(
+        (a) => a.model === hydrogenName && a.nextModel === hydrogenName,
+      ),
+    );
+
+    reset();
+    failures.push({ ...busy, retryAfter: "sin fecha" }, quota);
+    const recovered = await generate();
+    assert.equal(recovered.model, hydrogenName);
+    assert.equal(recovered.duration_ms, 1000);
+    assert.equal(recovered.fallbackStatus, undefined);
+    assert.deepEqual(delays, [8000, 16000]);
+
+    reset();
+    failures.push(quota, quota, busy, quota);
     const beforeBackup = calls;
-    const backup = await generateStage(agent("creator"), corca, { date });
-    assert.equal(backup.model, "gemini-3.5-flash-lite");
+    const backup = await generate();
+    assert.equal(backup.model, flashName);
     assert.match(requested, /gemini-3\.5-flash-lite:generateContent$/);
     assert.equal(
       JSON.parse(request.contents[0].parts[0].text).guia,
       corca.brand_md,
     );
-    assert.equal(backup.fallbackStatus, 503);
-    assert.equal(calls - beforeBackup, 3);
+    assert.equal(backup.fallbackStatus, 429);
+    assert.equal(backup.duration_ms, 1000);
+    assert.deepEqual(delays, [8000, 16000, 32000, 4500]);
+    assert.equal(attempts.at(-1)?.nextModel, flashName);
+    assert.equal(calls - beforeBackup, 5);
     assert.deepEqual(backup.output, output);
-    assert.equal(interacted, 11);
+
+    reset();
+    failures.push(quota, quota, quota, { ...quota, retryAfter: "9" }, busy);
+    await rejectHttp(503, busy.message, undefined, flashName);
+    assert.deepEqual(delays, [8000, 16000, 32000, 9000]);
+    assert.equal(attempts.length, 4);
+
+    reset();
+    process.env.GEMINI_FALLBACK_MODEL = hydrogenName;
+    failures.push(quota, quota, quota, quota);
+    await rejectHttp(429, quota.message);
+    assert.deepEqual(delays, [8000, 16000, 32000]);
+    assert.equal(attempts.length, 3);
+
+    reset();
+    failures.push(busy);
+    await rejectHttp(503, busy.message, clock + 13999);
+    assert.deepEqual(timeline, ["solicitud"]);
+    reset();
+    failures.push({ ...quota, retryAfter: "90" });
+    await rejectHttp(429, quota.message, clock + 40000);
+    assert.deepEqual(timeline, ["solicitud"]);
+    reset();
+    failures.push(busy);
+    await assert.rejects(
+      generateStage(
+        agent("creator"),
+        corca,
+        { date },
+        async (attempt) => {
+          await registerRetry(attempt);
+          clock += 2000;
+        },
+        clock + 15000,
+      ),
+      (error: unknown) =>
+        error instanceof GeminiError &&
+        error.status === 504 &&
+        error.duration_ms === 0,
+    );
+    assert.deepEqual(timeline, ["solicitud", "registrado"]);
+    reset();
+    await assert.rejects(
+      generate(clock - 100),
+      (error: unknown) =>
+        error instanceof GeminiError &&
+        error.status === 504 &&
+        error.duration_ms === 0,
+    );
+    assert.deepEqual(timeline, []);
+
+    for (const status of [400, 401, 403, 404, 500, 502, 504]) {
+      reset();
+      const message =
+        "Google detail " + status + ".\nPlease check your request.";
+      failures.push({ status, message });
+      await rejectHttp(status, message);
+      assert.deepEqual(timeline, ["solicitud"]);
+    }
+
+    reset();
+    failures.push({ status: 0 });
+    await assert.rejects(
+      generate(),
+      (error: unknown) =>
+        error instanceof GeminiError &&
+        error.duration_ms === 1000 &&
+        !error.message.includes(key),
+    );
+    assert.deepEqual(timeline, ["solicitud"]);
+
+    reset();
+    const sensitive =
+      "Secret " +
+      key +
+      " Bearer private-token https://example.invalid/?key=another-secret&ok=yes.";
+    const expected =
+      "Secret [oculto] Bearer [oculto] https://example.invalid/?key=[oculto]&ok=yes.";
+    failures.push(
+      { ...quota, message: sensitive },
+      { status: 403, message: sensitive },
+    );
+    await rejectHttp(403, expected);
+    assert.equal(attempts[0].error_message, "HTTP 429: " + expected);
+    assert.deepEqual(delays, [8000]);
+
+    reset();
+    process.env.GEMINI_FALLBACK_MODEL = "gemini-forbidden?key=secret";
+    await assert.rejects(generate(), /modelo de respaldo/);
+    assert.deepEqual(timeline, []);
     console.log(
-      "✓ Gemini simulado. Interactions de Hydrogen, modelos anteriores, seis agentes, cuatro canales, correcciones, marcas, restricciones, cuota y costos.",
+      "✓ Gemini simulado. Modelos, seis agentes, cuatro canales, correcciones, guías, costos, reintentos, plazos, respaldo y mensajes sin credenciales.",
     );
   } finally {
     globalThis.fetch = original;
-    for (const name of ["GEMINI_API_KEY", "GEMINI_MODEL"]) {
+    globalThis.setTimeout = timer;
+    Date.now = now;
+    for (const name of [
+      "GEMINI_API_KEY",
+      "GEMINI_MODEL",
+      "GEMINI_FALLBACK_MODEL",
+    ]) {
       if (env[name] === undefined) delete process.env[name];
       else process.env[name] = env[name];
     }
