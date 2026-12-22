@@ -3,9 +3,13 @@ import { randomUUID } from "node:crypto";
 import { makeSeed } from "../src/data/seed";
 import { serviceDatabase } from "../src/lib/server/session";
 import { runDaily, runSelected } from "../src/lib/server/pipeline";
+import { productionGrades, visualBrief } from "../src/lib/server/quality";
+import { directArt } from "../src/lib/artDirection";
 import type { Brand, Piece, Run } from "../src/lib/types";
 
 const { brands, agents } = makeSeed();
+const script =
+  "Lámina 1. Texto: ¿Quién atiende tu próxima visita? Indicación visual: Agenda.\nLámina 2. Texto: Asigna la cita y confirma el horario. Indicación visual: Calendario.";
 const steps = ["researcher", "director", "creator", "copy"];
 const channels = ["gbp", "facebook", "instagram", "tiktok"];
 const credentials = {
@@ -53,7 +57,7 @@ function stageOutput(
       },
     };
   if ("design_notes" in fields) return { design_notes: "Aumenta el contraste" };
-  if ("script" in fields) return { script: "Guion de " + brand.name };
+  if ("script" in fields) return { script };
   assert.ok("copy_by_channel" in fields);
   return {
     copy_by_channel: Object.fromEntries(
@@ -74,6 +78,7 @@ async function test() {
   Object.assign(process.env, credentials);
   const jobs = new Map<string, string>();
   const runs = new Map<string, Attempt>();
+  const controls: Attempt[] = [];
   const drafts: Piece[] = [];
   const mail: { to: string[]; text: string; html: string; subject: string }[] =
     [];
@@ -134,8 +139,33 @@ async function test() {
         if ("script" in fields)
           assert.equal(context.pieza.brief.audiencia, "Asesores");
         if ("copy_by_channel" in fields)
-          assert.equal(context.pieza.guion, "Guion de " + brand.name);
-        const text = JSON.stringify(stageOutput(brand, fields, !!correction));
+          assert.equal(context.pieza.guion, script);
+        assert.ok(fields.revision);
+        assert.deepEqual(
+          context.tendencias_internas.map((t: { title: string }) => t.title),
+          ["Seguimiento"],
+        );
+        if (fields.visual)
+          assert.match(
+            body.systemInstruction.parts[0].text,
+            /No copies la distribución/,
+          );
+        const text = JSON.stringify({
+          ...stageOutput(brand, fields, !!correction),
+          revision: {
+            criterio: "Claridad del mensaje",
+            mejora: "Hice el beneficio más específico.",
+          },
+          ...(fields.visual
+            ? {
+                visual: {
+                  composicion: "Contraste",
+                  enfoque: "Tarjeta en primer plano",
+                  adaptacion: "Acento de la paleta oficial.",
+                },
+              }
+            : {}),
+        });
         return Response.json({
           candidates: [
             { finishReason: "STOP", content: { parts: [{ text }] } },
@@ -164,6 +194,23 @@ async function test() {
       );
       const endpoint = url.pathname.replace(/^\/rest\/v1\//, "");
       if (method === "GET") {
+        if (endpoint === "visual_references") return Response.json([]);
+        if (endpoint === "trends") {
+          assert.equal(url.searchParams.get("brand_id"), "eq." + brands[0].id);
+          const trend = {
+            title: "Seguimiento",
+            summary: "Asignación de contactos",
+            created_at: "2026-12-20T10:00:00Z",
+            brand_id: brands[0].id,
+            status: "new",
+          };
+          return Response.json([
+            trend,
+            { ...trend, brand_id: brands[1].id },
+            { ...trend, is_sample: true },
+            { ...trend, status: "discarded" },
+          ]);
+        }
         if (endpoint === "agent_learnings") {
           assert.equal(url.searchParams.get("brand_id"), "eq." + brands[0].id);
           return Response.json([
@@ -199,6 +246,28 @@ async function test() {
         const lease = randomUUID();
         jobs.set(key, lease);
         return Response.json(lease);
+      }
+      if (
+        endpoint === "agent_runs" &&
+        method === "POST" &&
+        Array.isArray(body)
+      ) {
+        assert.equal(running().length, 0);
+        assert.deepEqual(
+          body.map((x: Attempt) => x.agent_key),
+          ["designer", "video", "smm"],
+        );
+        for (const x of body) {
+          assert.equal(x.cost_usd, 0);
+          assert.equal(x.model_used, "Control local");
+          assert.equal(x.status, "succeeded");
+          assert.match(
+            x.output_preview,
+            x.agent_key === "video" ? /^No aplica/ : /^Calidad /,
+          );
+          controls.push(x);
+        }
+        return new Response(null, { status: 201 });
       }
       if (endpoint === "agent_runs" && method === "POST") {
         const id = randomUUID();
@@ -271,6 +340,13 @@ async function test() {
               run.cost_usd > 0,
           ),
         );
+        assert.ok(batch.every((r) => r.output_preview.startsWith("Calidad ")));
+        assert.equal(
+          controls.filter((c) => c.daily_lease === body.p_lease).length,
+          3,
+        );
+        assert.equal(body.p_draft.brief["Composición"], "Contraste");
+        assert.ok(brands[0].palette.includes(body.p_draft.brief.Acento));
         assert.equal(body.p_ideas.length, 3);
         assert.equal(body.p_index, 1);
         assert.deepEqual(
@@ -293,6 +369,67 @@ async function test() {
     assert.equal(cron.created, 1);
     assert.equal(cron.failed, 0);
     assert.equal(drafts.length, 1);
+    const brand = { ...brands[0], palette: ["#3089ba", "#17324b", "#ffffff"] };
+    const reference = {
+      note: "Imagen de inspiración",
+      mimeType: "image/jpeg" as const,
+      data: "bytes-privados",
+      accent: "#193148",
+    };
+    const brief = visualBrief(
+      brand,
+      {
+        composicion: "Ventana",
+        enfoque: "Producto en primer plano",
+        adaptacion: "Enmarca el detalle en azul.",
+      },
+      [reference],
+    );
+    assert.equal(brief.Acento, "#17324b");
+    assert.ok(!JSON.stringify(brief).includes(reference.data));
+    const piece: Piece = {
+      ...drafts[0],
+      brand_id: brand.id,
+      channels: ["gbp", "facebook", "instagram", "tiktok"],
+      brief,
+    };
+    assert.ok(
+      directArt(piece, brand).every(
+        (s) =>
+          s.composition === "Ventana" &&
+          s.accent === brief.Acento &&
+          s.image.startsWith("/assets/ui-"),
+      ),
+    );
+    const before = JSON.stringify(piece);
+    const grades = productionGrades(brand, piece);
+    assert.equal(grades.video.score, null);
+    assert.equal(grades.smm.score, 100);
+    assert.equal(JSON.stringify(piece), before);
+    assert.ok(
+      productionGrades(brand, {
+        ...piece,
+        script: "Sin láminas",
+      }).designer.pending.includes("estructura de carrusel"),
+    );
+    assert.ok(
+      productionGrades(brand, {
+        ...piece,
+        copy_by_channel: { ...piece.copy_by_channel, gbp: "x".repeat(1501) },
+      }).smm.pending.includes("longitud del texto final"),
+    );
+    const reel = {
+      ...piece,
+      format: "reel_video" as const,
+      script: "Escena 1. Plano general, 4 s, subtítulos y logo.",
+    };
+    assert.equal(productionGrades(brand, reel).video.score, 100);
+    assert.ok(
+      productionGrades(brand, {
+        ...reel,
+        script: "Primer plano",
+      }).video.pending.includes("logo en pantalla"),
+    );
     assert.equal(runs.size, 4);
     assert.deepEqual(waits.splice(0), [4500, 4500, 4500]);
     assert.deepEqual(models.splice(0), Array(4).fill(credentials.GEMINI_MODEL));
@@ -448,6 +585,7 @@ async function test() {
     );
     assert.equal(running().length, 0);
     assert.equal(requests, runs.size);
+    assert.equal(controls.length, 9);
     console.log(
       "✓ Secuencia de agentes, límites de tiempo y registro de cada intento de Gemini con reloj simulado.",
     );
@@ -459,7 +597,7 @@ async function test() {
       "✓ Cinco correcciones dirigidas. Sin dobles ejecuciones ni publicación automática.",
     );
     console.log(
-      "✓ Flujo completo sin red. Solo Bravat, cuatro ejecuciones, un aviso, bloqueo de duplicados y recuperación sin Resend.",
+      "✓ Flujo completo sin red. Solo Bravat, cuatro llamadas y siete controles, un aviso, bloqueo de duplicados y recuperación sin Resend.",
     );
   } finally {
     globalThis.fetch = original;

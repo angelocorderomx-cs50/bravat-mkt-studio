@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  brandAccent,
   artHeight,
   directArt,
   drawScene,
@@ -40,6 +41,18 @@ const campaign = carousel(
   call,
 );
 const scenes = directArt(campaign, software);
+const palette = ["#3089ba", "#17324b", "#ffffff"];
+const inspired = directArt(
+  { ...campaign, brief: { Composición: "Contraste", Acento: "#000000" } },
+  { ...software, palette },
+);
+assert.ok(
+  inspired.every(
+    (s) => s.composition === "Contraste" && s.accent === "#17324b",
+  ),
+);
+assert.equal(brandAccent({ ...software, palette }, "#62a5e0"), "#3089ba");
+assert.equal(brandAccent({ ...software, palette }, "url(x)"), "#3089ba");
 assert.deepEqual(
   scenes.map((s) => s.chapter),
   ["cover", "inside", "inside", "end"],
@@ -185,7 +198,14 @@ for (const channel of ["facebook", "gbp", "instagram", "tiktok"] as const) {
       image: "/assets/ui-" + name + ".webp",
     })),
   ]) {
-    composition(scene, channel, false);
+    for (const compositionName of [
+      "Ventana",
+      "Contraste",
+      "Editorial",
+    ] as const) {
+      composition({ ...scene, composition: compositionName }, channel, false);
+      composition({ ...scene, composition: compositionName }, channel, true);
+    }
     composition(
       {
         ...scene,

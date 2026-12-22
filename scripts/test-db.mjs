@@ -30,7 +30,7 @@ async function verify() {
   create role authenticated;
   create role service_role bypassrls;
   create schema auth;
-  create table auth.users (id uuid primary key);
+  create table auth.users (id uuid primary key,email text);
   create function auth.uid() returns uuid language sql stable as
     $$select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid$$;
   create schema storage;
@@ -48,6 +48,8 @@ async function verify() {
   await db.exec(readFileSync("supabase/migrations/004_logos.sql","utf8"));
   await db.exec(readFileSync("supabase/migrations/005_buffer.sql","utf8"));
   await db.exec(readFileSync("supabase/migrations/006_learning_loop.sql","utf8"));
+  await db.exec(readFileSync("supabase/migrations/007_studio_invitations.sql","utf8"));
+  await db.exec(readFileSync("supabase/migrations/008_visual_references.sql","utf8"));
   await db.exec(seed.replace("incluir_ejemplos boolean := true", "incluir_ejemplos boolean := false"));
   assert.equal(await first("select count(*)::int from content_pieces"), 0);
   assert.equal(await first("select count(*)::int from brands"), 2);
@@ -68,7 +70,7 @@ async function verify() {
   await db.query("insert into studio_members values ($1,'supervisor'),($2,'admin')", [supervisor,admin]);
   await db.exec(readFileSync("scripts/test-buffer-sql.sql","utf8"));
   await db.exec(readFileSync("scripts/test-learning.sql","utf8"));
-  await fails(db.query("insert into studio_members values ($1,'admin')",[outsider]), /duplicate/);
+  await db.exec(readFileSync("scripts/test-invitations.sql","utf8"));
   assert.equal(await first("select public from storage.buckets where id='studio-art'"),false);
   await db.exec("set role anon");
   await fails(first("select count(*) from brands"), /permission denied/);
@@ -148,7 +150,7 @@ async function verify() {
 
   await fails(start("smm"), /etapa/);
   const approve = { type:"review", action:"approved", piece_id:id, expected_updated_at:pending.updated_at, comment:"" };
-  await fails(act(approve,admin), /supervisora/);
+  await fails(act(approve,outsider), /sin acceso/);
   await fails(act({ ...approve,action:"rejected" }), /motivo/);
   const revise = { ...approve, action:"changes_requested", comment:"Actualizar textos", target_agent_key:"copy" };
   await fails(act({ ...revise,target_agent_key:"smm" }), /agente/);
@@ -167,7 +169,7 @@ async function verify() {
   await fails(act({...approve,expected_updated_at:(await getPiece(id)).updated_at}),/logo/);
   await fails(db.query("update brands set logo_path='/assets/grupo-corca-logo.png' where id=$1",[brand.id]),/valid_studio_logo/);
   await db.query("update brands set logo_path='/assets/bravat-logo.png' where id=$1",[brand.id]);
-  const reviewed = await act({ ...approve, expected_updated_at:(await getPiece(id)).updated_at });
+  const reviewed = await act({ ...approve, expected_updated_at:(await getPiece(id)).updated_at },admin);
   assert.equal(reviewed.logo_path,"/assets/bravat-logo.png");
   await db.query("update brands set logo_path=$2 where id=$1",[brand.id,"storage://studio-art/"+brand.id+"/logos/"+randomUUID()+".png"]);
   assert.equal((await getPiece(id)).logo_path,reviewed.logo_path);
@@ -276,10 +278,10 @@ async function verify() {
   await fails(finishDay(),/terminó/);
   assert.equal(await first("select count(*)::int from agent_runs where piece_id=$1",[produced]),4);
   const correction={type:"review",action:"changes_requested",piece_id:produced,expected_updated_at:done.updated_at,comment:"Cambiar color",target_agent_key:"designer"};
-  await fails(act(correction,admin),/supervisora/);
+  await fails(act(correction,outsider),/sin acceso/);
   await fails(act({...correction,target_agent_key:"researcher"}),/producción/);
   assert.equal((await act(correction)).status,"changes_requested");
-  console.log("✓ Turno único por marca y día, cuatro agentes, cuatro canales y corrección solo por la supervisora.");
+  console.log("✓ Turno único por marca y día, cuatro agentes, cuatro canales y revisión por Admin y Director.");
 }
 
 try {

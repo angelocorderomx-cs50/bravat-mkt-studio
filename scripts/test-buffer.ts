@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import {
   bufferAccount,
+  bufferPostStates,
   bufferChannels,
   createBufferPost,
   type BufferPostInput,
@@ -69,7 +70,8 @@ async function test() {
   let reply: unknown = { data: { account } };
   let status = 200;
   let badNetwork = false;
-  const lastInput = () => outbound.at(-1)?.variables.input;
+  const lastInput = () =>
+    outbound.at(-1)?.variables.input as Record<string, unknown>;
   globalThis.fetch = async (url, init) => {
     assert.equal(url, "https://api.buffer.com");
     assert.equal(init?.method, "POST");
@@ -114,8 +116,24 @@ async function test() {
       () => bufferChannels("diferente"),
       /otra organización/,
     );
+    reply = {
+      data: {
+        p0: { id: "uno", status: "sent" },
+        p1: { id: "dos", status: "failed" },
+        p2: null,
+      },
+    };
+    const checks = await bufferPostStates(["uno", "uno", "dos", "tres"]);
+    assert.equal(checks.get("uno"), "sent");
+    assert.equal(checks.get("dos"), "failed");
+    assert.equal(checks.size, 2);
+    assert.doesNotMatch(outbound.at(-1)!.query, /mutation|createPost/);
     reply = { data: { createPost: result } };
-    assert.deepEqual(await post(), { id: "created", dueAt: future });
+    assert.deepEqual(await post(), {
+      id: "created",
+      dueAt: future,
+      status: "scheduled",
+    });
     assert.match(outbound.at(-1)!.query, /createPost\(input: \$input\)/);
     assert.match(outbound.at(-1)!.query, /on MutationError/);
     const expected = {
@@ -130,6 +148,13 @@ async function test() {
       ...expected,
       metadata: { facebook: { type: "post" } },
     });
+    await post({ publishNow: true });
+    assert.equal(lastInput().mode, "shareNow");
+    assert.equal(lastInput().dueAt, undefined);
+    await assert.rejects(
+      post({ publishNow: true, scheduledFor: future }),
+      /futura/,
+    );
     await post({ channel: "instagram", channelId: "ig", scheduledFor: future });
     assert.deepEqual(lastInput(), {
       ...expected,
