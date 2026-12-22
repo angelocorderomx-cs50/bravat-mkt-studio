@@ -64,6 +64,7 @@ async function test() {
     status = 200;
   let output: unknown = { ideas };
   let httpStatus = 200;
+  let pendingFlashFailures = 0;
   let interactionStatus = "completed";
   let interacted = 0;
   let expectedBrand = brand;
@@ -150,6 +151,10 @@ async function test() {
       request?.generationConfig.responseMimeType,
       "application/json",
     );
+    if (pendingFlashFailures > 0) {
+      pendingFlashFailures--;
+      return new Response(null, { status: 503 });
+    }
     if (status !== 200) return Response.json({ error: key }, { status });
     return Response.json({
       candidates: [
@@ -359,6 +364,8 @@ async function test() {
     );
     assert.equal(interacted, 10);
     httpStatus = 503;
+    pendingFlashFailures = 1;
+    const beforeBackup = calls;
     const backup = await generateStage(agent("creator"), corca, { date });
     assert.equal(backup.model, "gemini-3.5-flash-lite");
     assert.match(requested, /gemini-3\.5-flash-lite:generateContent$/);
@@ -367,6 +374,7 @@ async function test() {
       corca.brand_md,
     );
     assert.equal(backup.fallbackStatus, 503);
+    assert.equal(calls - beforeBackup, 3);
     assert.deepEqual(backup.output, output);
     assert.equal(interacted, 11);
     console.log(
