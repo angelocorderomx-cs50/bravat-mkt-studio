@@ -47,6 +47,7 @@ async function verify() {
   await db.exec(readFileSync("supabase/migrations/003_pipeline_diario.sql","utf8"));
   await db.exec(readFileSync("supabase/migrations/004_logos.sql","utf8"));
   await db.exec(readFileSync("supabase/migrations/005_buffer.sql","utf8"));
+  await db.exec(readFileSync("supabase/migrations/006_learning_loop.sql","utf8"));
   await db.exec(seed.replace("incluir_ejemplos boolean := true", "incluir_ejemplos boolean := false"));
   assert.equal(await first("select count(*)::int from content_pieces"), 0);
   assert.equal(await first("select count(*)::int from brands"), 2);
@@ -66,6 +67,7 @@ async function verify() {
   await db.query("insert into auth.users values ($1),($2),($3)", [supervisor,admin,outsider]);
   await db.query("insert into studio_members values ($1,'supervisor'),($2,'admin')", [supervisor,admin]);
   await db.exec(readFileSync("scripts/test-buffer-sql.sql","utf8"));
+  await db.exec(readFileSync("scripts/test-learning.sql","utf8"));
   await fails(db.query("insert into studio_members values ($1,'admin')",[outsider]), /duplicate/);
   assert.equal(await first("select public from storage.buckets where id='studio-art'"),false);
   await db.exec("set role anon");

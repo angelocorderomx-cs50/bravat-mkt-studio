@@ -48,6 +48,23 @@ for (const format of [
     assert.equal(db.pieces[0].status, "pending_approval");
   }
   run();
+  assert.equal(db.pieces[0].applied_learning_ids?.length, 4);
+  const first = simulate(db, {
+    type: "review",
+    piece_id,
+    action: "approved",
+    comment: "",
+    expected_updated_at: db.pieces[0].updated_at,
+  });
+  assert.equal(
+    first.learnings?.filter((r) => r.learning_type === "golden_example").length,
+    1,
+  );
+  assert.ok(
+    first.learnings
+      ?.filter((r) => r.learning_type !== "golden_example")
+      .every((r) => r.successes === 1),
+  );
   const review: Action = {
     type: "review",
     piece_id,
@@ -78,6 +95,14 @@ for (const format of [
   });
   assert.throws(() => simulate(rejected, publish));
   db = simulate(db, approve);
+  assert.equal(
+    db.learnings?.filter((r) => r.learning_type === "golden_example").length,
+    0,
+  );
+  assert.equal(
+    db.learnings?.find((r) => r.rule_text === "Revisa el tono.")?.times_applied,
+    1,
+  );
   assert.throws(() => simulate(db, approve));
   assert.equal(simulate(db, publish).pieces[0].status, "scheduled");
   assert.equal(scope(db, source.brands[1].id).pieces.length, 24);
