@@ -4,7 +4,13 @@ import { editorialDay } from "../editorial";
 import { brandIssues } from "../brandRules";
 import type { Agent, AgentKey, Brand, Channel, Piece, Trend } from "../types";
 import { sendReviewEmail } from "../email";
-import { generateStage, GeminiOutputError, type Idea } from "./gemini";
+import {
+  generateStage,
+  GeminiError,
+  GeminiOutputError,
+  modelFor,
+  type Idea,
+} from "./gemini";
 import { ApiError } from "./http";
 import { serviceDatabase } from "./session";
 
@@ -16,11 +22,13 @@ type Context = {
   user: string | null;
   date: string;
   lease?: string;
+  deadline: number;
+  invoked?: boolean;
 };
 const media: Channel[] = ["gbp", "facebook", "instagram", "tiktok"];
 const dailyStages: AgentKey[] = ["researcher", "director", "creator", "copy"];
-const configuredModel = () =>
-  process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+const budgetMs = 285_000;
+const stagePauseMs = 4500;
 const stage = {
   researcher: "idea",
   director: "brief_ready",
@@ -93,55 +101,79 @@ async function execute(
           .filter(Boolean)
           .join("\n"),
       };
-  const started = Date.now();
+  if (Date.now() + (ctx.invoked ? stagePauseMs : 0) >= ctx.deadline)
+    throw new ApiError(504, "Se agotó el tiempo para completar la generación.");
+  const identity = {
+    brand_id: brand.id,
+    piece_id: input.piece?.id ?? null,
+    daily_lease: lease ?? null,
+    agent_key: key,
+    requested_by: user,
+    input_status: input.piece?.status ?? null,
+  };
+  let currentModel = modelFor(agent);
   const { data: run, error } = await db
     .from("agent_runs")
-    .insert({
-      brand_id: brand.id,
-      piece_id: input.piece?.id ?? null,
-      daily_lease: lease ?? null,
-      agent_key: key,
-      requested_by: user,
-      status: "running",
-      input_status: input.piece?.status ?? null,
-      model_used:
-        agent.model_name.startsWith("gemini-") &&
-        agent.model_name !== "gemini-2.5-flash"
-          ? agent.model_name
-          : configuredModel(),
-    })
+    .insert({ ...identity, status: "running", model_used: currentModel })
     .select("id")
     .single();
   check(error, "No se pudo iniciar el registro del agente.");
   if (!run) throw new ApiError(503, "Falta el registro del agente.");
+  let started = Date.now();
+  let retried = false;
   try {
-    const { model, output, fallbackStatus, ...usage } = await generateStage(
+    // La fila activa conserva el bloqueo durante las pausas y los reintentos.
+    if (ctx.invoked)
+      await new Promise<void>((resolve) => setTimeout(resolve, stagePauseMs));
+    ctx.invoked = true;
+    started = Date.now();
+    const {
+      model,
+      output,
+      duration_ms,
+      tokens_input,
+      tokens_output,
+      cost_usd,
+    } = await generateStage(
       agent,
       brand,
-      {
-        ...input,
-        date,
+      { ...input, date },
+      async ({ model, duration_ms, error_message, nextModel }) => {
+        const { error: attemptError } = await db.from("agent_runs").insert({
+          ...identity,
+          status: "failed",
+          model_used: model,
+          duration_ms,
+          error_message,
+          output_preview: "Reintento con " + nextModel,
+        });
+        check(attemptError, "No se pudo registrar el intento de Gemini.");
+        currentModel = nextModel;
+        retried = true;
       },
+      ctx.deadline,
     );
     const { error: writeError } = await db
       .from("agent_runs")
       .update({
-        ...usage,
+        duration_ms,
+        tokens_input,
+        tokens_output,
+        cost_usd,
+        // El último intento debe aparecer después de los fallidos en el historial.
+        ...(retried
+          ? { created_at: new Date(Date.now() - duration_ms).toISOString() }
+          : {}),
         model_used: model,
         output,
         status: "succeeded",
         output_stage: input.note ? "pending_approval" : stage[key],
-        output_preview: (
-          (fallbackStatus
-            ? `Hydrogen HTTP ${fallbackStatus} · Respaldo Flash-Lite · `
-            : "") +
-          String(
-            output.title ??
-              output.script ??
-              output.cta ??
-              output.design_notes ??
-              "Ideas de contenido",
-          )
+        output_preview: String(
+          output.title ??
+            output.script ??
+            output.cta ??
+            output.design_notes ??
+            "Ideas de contenido",
         ).slice(0, 240),
       })
       .eq("id", run.id)
@@ -151,15 +183,20 @@ async function execute(
   } catch (problem) {
     const usage =
       problem instanceof GeminiOutputError ? problem.usage : undefined;
-    await db
+    const failure = problem instanceof GeminiError ? problem : undefined;
+    const duration_ms = failure?.duration_ms ?? Date.now() - started;
+    const { error: failureError } = await db
       .from("agent_runs")
       .update({
         status: "failed",
         error_message: safe(problem),
-        duration_ms: Date.now() - started,
+        duration_ms,
+        model_used: failure?.model ?? currentModel,
+        ...(retried
+          ? { created_at: new Date(Date.now() - duration_ms).toISOString() }
+          : {}),
         ...(usage
           ? {
-              model_used: usage.model,
               tokens_input: usage.tokens_input,
               tokens_output: usage.tokens_output,
               cost_usd: usage.cost_usd,
@@ -168,6 +205,7 @@ async function execute(
       })
       .eq("id", run.id)
       .eq("status", "running");
+    check(failureError, "No se pudo registrar el error de Gemini.");
     throw problem;
   }
 }
@@ -249,51 +287,39 @@ async function draft(ctx: Context) {
 }
 
 export async function runDaily(user: string | null) {
+  const deadline = Date.now() + budgetMs;
   needModel();
   const db = serviceDatabase();
   const date = day();
   const [agents, { data, error }] = await Promise.all([
     team(db),
-    db
-      .from("brands")
-      .select("*")
-      .eq("active", true)
-      .in("slug", ["bravat", "grupo-corca"]),
+    db.from("brands").select("*").eq("active", true).eq("slug", "bravat"),
   ]);
   check(error, "No se pudieron consultar las marcas.");
-  const brands = (data ?? []) as Brand[];
-  if (!brands.length)
-    throw new ApiError(409, "No hay marcas activas para generar piezas.");
+  // El ciclo diario está activo exclusivamente para Bravat.
+  const brand = ((data ?? []) as Brand[]).find((b) => b.slug === "bravat");
+  if (!brand)
+    throw new ApiError(409, "Bravat no está disponible para generar piezas.");
   for (const key of dailyStages) getAgent(agents, key);
-  // Los dos recorridos son independientes. Dentro de cada marca el orden es estricto.
-  const results = await Promise.allSettled(
-    brands.map((brand) => draft({ db, brand, user, date, agents })),
-  );
-  const pieces = results.flatMap((r) =>
-    r.status === "fulfilled" && r.value ? [r.value] : [],
-  );
-  const errors = results.flatMap((r, i) =>
-    r.status === "rejected" ? [brands[i].name + " · " + safe(r.reason)] : [],
-  );
-  const message = pieces.length
-    ? "Piezas nuevas para revisión en " +
-      pieces.map((p) => p.brand).join(" y ") +
-      "."
-    : errors.length
-      ? ""
-      : "Las piezas de hoy ya se generaron o están en curso.";
-  const email = pieces.length ? await sendReviewEmail(pieces) : null;
+  let piece;
+  try {
+    piece = await draft({ db, brand, user, date, agents, deadline });
+  } catch (error) {
+    const message = brand.name + " · " + safe(error);
+    console.warn("Studio · Generación diaria incompleta", message);
+    throw new ApiError(502, message);
+  }
+  const message = piece
+    ? "Pieza nueva para revisión en " + piece.brand + "."
+    : "Las piezas de hoy ya se generaron o están en curso.";
+  const email = piece ? await sendReviewEmail([piece]) : null;
   if (email?.status === "failed")
     console.warn("Studio · Falló el aviso de revisión.");
-  if (errors.length)
-    console.warn("Studio · Generación diaria incompleta", errors);
-  if (errors.length === brands.length)
-    throw new ApiError(502, errors.join(" "));
   return {
     ok: true,
-    created: pieces.length,
-    failed: errors.length,
-    message: [message, ...errors, email?.message].filter(Boolean).join(" "),
+    created: piece ? 1 : 0,
+    failed: 0,
+    message: [message, email?.message].filter(Boolean).join(" "),
   };
 }
 
@@ -304,6 +330,7 @@ export async function runSelected(
   key: AgentKey,
   pieceId?: string,
 ) {
+  const deadline = Date.now() + budgetMs;
   needModel();
   if (key === "smm")
     throw new ApiError(409, "La publicación automática está desactivada.");
@@ -313,7 +340,14 @@ export async function runSelected(
   ]);
   if (brandRow.error || !brandRow.data)
     throw new ApiError(409, "La marca no está disponible.");
-  const ctx: Context = { db, user, agents, brand: brandRow.data, date: day() };
+  const ctx: Context = {
+    db,
+    user,
+    agents,
+    brand: brandRow.data,
+    date: day(),
+    deadline,
+  };
   if (key === "researcher" && !pieceId) {
     const ideas = await research(ctx);
     const { error } = await db.from("trends").insert(

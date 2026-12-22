@@ -3,13 +3,29 @@ import { brandIssues, prohibitedTerms } from "../brandRules";
 import type { Agent, Brand, Channel, Piece } from "../types";
 import { ApiError } from "./http";
 
-const defaultModel = "gemini-2.5-flash";
+const defaultModel = "gemini-3.5-flash-lite";
+const legacyModel = "gemini-2.5-flash";
 const hydrogen = "gemini-4-hydrogen";
 const helium = "gemini-helium";
-const backupModel = "gemini-3.5-flash-lite";
 const interactionsModel = (model: string) =>
   model === hydrogen || model === helium;
-const temporary = new Set([500, 502, 503, 504]);
+const retryDelays = [8000, 16000, 32000];
+const validModel = /^gemini-[a-z0-9][a-z0-9.-]{0,125}$/;
+
+export function modelFor(agent: Agent): string {
+  const configured = process.env.GEMINI_MODEL?.trim() || defaultModel;
+  const override = agent.model_name?.trim();
+  const model =
+    override?.startsWith("gemini-") &&
+    override !== legacyModel &&
+    override !== defaultModel
+      ? override
+      : configured;
+  if (!validModel.test(model))
+    throw new ApiError(400, "Revisa el nombre del modelo de Gemini.");
+  return model;
+}
+
 const channels: Channel[] = ["gbp", "facebook", "instagram", "tiktok"];
 const text = (max: number) => z.string().trim().min(1).max(max);
 const idea = z.strictObject({
@@ -36,12 +52,30 @@ type Usage = {
   cost_usd: number;
 };
 
-export class GeminiOutputError extends ApiError {
+export type RetryAttempt = {
+  model: string;
+  duration_ms: number;
+  error_message: string;
+  nextModel: string;
+};
+
+export class GeminiError extends ApiError {
+  constructor(
+    status: number,
+    message: string,
+    readonly model: string,
+    readonly duration_ms: number,
+  ) {
+    super(status, message);
+  }
+}
+
+export class GeminiOutputError extends GeminiError {
   constructor(
     message: string,
     readonly usage: Usage,
   ) {
-    super(502, message);
+    super(502, message, usage.model, usage.duration_ms);
   }
 }
 
@@ -86,7 +120,7 @@ function specification(key: Agent["key"], input: Input, brand: Brand) {
         task:
           key === "video" || input.piece?.format === "reel_video"
             ? "Escribe el guion vertical 9:16 listo para grabar. Por escena indica segundos, encuadre, acción, diálogo y subtítulos. Cierra con la acción propuesta."
-            : "Entrega la pieza lista para producir. Para carrusel, separa las láminas con saltos de línea y usa este formato exacto con numeración consecutiva desde 1: Lámina 1. Texto: [solo el texto visible, máximo 220 caracteres] Indicación visual: [instrucciones de diseño]. Para publicación, escribe título, argumento con ejemplo y cierre.",
+            : "Entrega la pieza lista para producir. Para carrusel, separa las láminas con saltos de línea y usa este formato exacto con numeración consecutiva desde 1: Lámina 1. Texto: [solo el texto visible, máximo 120 caracteres] Indicación visual: [instrucciones de diseño]. Para publicación, escribe título breve, argumento con ejemplo y cierre. En la portada usa máximo 9 palabras. Una idea por lámina. Muestra una situación concreta, una acción que quien lee pueda tomar y un cierre útil. Elige una imagen que demuestre la función mencionada. Mantén las instrucciones fuera del texto visible.",
         schema: z.strictObject({ script: text(10000) }),
       };
     case "copy":
@@ -141,7 +175,7 @@ function prompt(agent: Agent, brand: Brand, input: Input, task: string) {
   const piece = input.piece;
   const authority =
     brand.slug === "bravat"
-      ? "Bravat es software para inmobiliarias. La única fuente permitida para precios, planes, prestaciones y vigencias es la guía de Bravat. Si un dato no está ahí, omítelo. Conserva los nombres oficiales completos. Escribe con lenguaje cotidiano y evita tecnicismos como SEO, SaaS, API, funnel, backend, prompt o webhook. Solo se permite la excepción de vocabulario en el nombre exacto del plan Bravat Agencia Total."
+      ? "Bravat es software para inmobiliarias. La única fuente permitida para precios, planes, prestaciones y vigencias es la guía de Bravat. Si un dato no está ahí, omítelo. Conserva los nombres oficiales completos. Elige un problema cotidiano y una función concreta que lo resuelva. Están disponibles capturas reales de seguimiento, finanzas, inventario, comisiones, contratos, cotizador, revisión, portal de propietarios, rentas y asistente. No atribuyas capacidades que la guía no documenta. Evita comparaciones sin fundamento. Escribe con lenguaje cotidiano y evita tecnicismos como SEO, SaaS, API, funnel, backend, prompt o webhook. Solo se permite la excepción de vocabulario en el nombre exacto del plan Bravat Agencia Total."
       : brand.slug === "grupo-corca"
         ? "Grupo Corca. Utiliza exclusivamente su guía. Sin una ficha verificable, céntrate en captación de propietarios, educación inmobiliaria y confianza. No ofrezcas inmuebles ni inventes fichas, inventario, ubicaciones, atributos, precios o disponibilidad. No menciones software ni planes de otra marca."
         : "Utiliza exclusivamente la identidad y la oferta documentadas en la guía de esta marca.";
@@ -169,7 +203,7 @@ function prompt(agent: Agent, brand: Brand, input: Input, task: string) {
       cierre: piece.cta,
       etiquetas: piece.hashtags,
     },
-    correccion_de_la_supervisora: input.note?.trim() || undefined,
+    correccion_del_director_creativo: input.note?.trim() || undefined,
   };
   return {
     systemInstruction: {
@@ -297,10 +331,7 @@ function prices(model: string) {
   if (model.startsWith("gemini-3.6-flash"))
     return Date.now() < Date.UTC(2027, 0, 1) ? [0.75, 3.75] : [1.5, 7.5];
   // Desde el 1 de diciembre de 2026 Google dirige gemini-2.5-flash a gemini-3.5-flash-lite.
-  if (
-    model.startsWith("gemini-3.5-flash-lite") ||
-    model.startsWith(defaultModel)
-  )
+  if (model.startsWith(defaultModel) || model.startsWith(legacyModel))
     return [0.3, 2.5];
   // Para otros modelos la organización puede definir la tarifa o conservar la referencia de Flash.
   const rate = (value: string | undefined, fallback: number) =>
@@ -339,10 +370,138 @@ function editorialText(value: unknown, brand: Brand, usage: Usage) {
   return corrected;
 }
 
+function retryAfter(response: Response): number {
+  const header = response.headers.get("Retry-After")?.trim();
+  if (!header) return 0;
+  if (/^\d+(?:\.\d+)?$/.test(header)) return Math.ceil(Number(header) * 1000);
+  const date = Date.parse(header);
+  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : 0;
+}
+
+// Solo se guarda error.message, sin cabeceras, el resto del cuerpo ni credenciales.
+function diagnostic(status: number, data: unknown, key: string): string {
+  const detail = z
+    .object({ error: z.object({ message: z.string() }) })
+    .safeParse(data);
+  const reason =
+    detail.data?.error.message ||
+    (status === 429
+      ? "Gemini alcanzó el límite de solicitudes o de cuota."
+      : "Gemini no pudo procesar la solicitud.");
+  const redacted = "[oculto]";
+  const safe = reason
+    .replaceAll(key, redacted)
+    .replaceAll(encodeURIComponent(key), redacted)
+    .replace(/\b(?:AIza|AQ\.|ya29\.)[a-z0-9._-]{16,}/gi, redacted)
+    .replace(/(\b(?:Bearer|Basic)\s+)[^\s"',;&]+/gi, "$1" + redacted)
+    .replace(
+      /(\b(?:x-goog-api-key|api[_ -]?key|key|access[_-]?token|refresh[_-]?token|password|client[_-]?secret|credential|token)["']?\s*[:=]\s*["']?)[^\s"'&,;]+/gi,
+      "$1" + redacted,
+    );
+  return "HTTP " + status + ": " + safe;
+}
+
+async function requestGeneration(
+  send: (model: string, timeout: number) => Promise<Response>,
+  model: string,
+  key: string,
+  onRetry?: (attempt: RetryAttempt) => Promise<void>,
+  deadline = Infinity,
+) {
+  const fallback = process.env.GEMINI_FALLBACK_MODEL?.trim();
+  if (fallback && !validModel.test(fallback))
+    throw new ApiError(
+      400,
+      "Revisa el nombre del modelo de respaldo de Gemini.",
+    );
+  let selected = model;
+  for (let attempt = 0; ; attempt++) {
+    const start = Date.now();
+    const timeout = Math.min(30000, deadline - start);
+    if (timeout <= 0)
+      throw new GeminiError(
+        504,
+        "Se agotó el tiempo para solicitar contenido a Gemini.",
+        selected,
+        0,
+      );
+    let response: Response;
+    let data: unknown;
+    try {
+      response = await send(selected, timeout);
+      data = await response.json().catch(() => null);
+    } catch {
+      throw new GeminiError(
+        502,
+        "Gemini no respondió a tiempo. Vuelve a intentarlo.",
+        selected,
+        Date.now() - start,
+      );
+    }
+    const duration_ms = Date.now() - start;
+    if (response.ok) {
+      try {
+        return {
+          result: generation(data, selected),
+          duration_ms,
+          fallbackStatus: selected === model ? undefined : 429,
+        };
+      } catch (error) {
+        if (error instanceof ApiError)
+          throw new GeminiError(
+            error.status,
+            error.message,
+            selected,
+            duration_ms,
+          );
+        throw error;
+      }
+    }
+
+    const status = response.status;
+    const error_message = diagnostic(status, data, key);
+    const retryable = status === 429 || status === 503;
+    const failure = new GeminiError(
+      retryable ? status : 502,
+      error_message,
+      selected,
+      duration_ms,
+    );
+    // Después de los tres reintentos solo una limitación de cuota admite
+    // la única solicitud adicional al respaldo definido en el entorno.
+    if (!retryable || selected !== model) throw failure;
+    const exhausted = attempt >= retryDelays.length;
+    if (exhausted && (status !== 429 || !fallback || fallback === model))
+      throw failure;
+    const nextModel = exhausted && fallback ? fallback : model;
+    const delay = Math.max(
+      exhausted ? 4500 : retryDelays[attempt],
+      retryAfter(response),
+    );
+    // Un temporizador mayor a 2^31-1 ms se ejecutaría de inmediato en Node.
+    if (delay > 2_147_483_647 || Date.now() + delay + 5000 > deadline)
+      throw failure;
+    await onRetry?.({ model: selected, duration_ms, error_message, nextModel });
+    // El registro ya cerró el intento anterior. Si perdió el margen de
+    // tiempo, cerrar el nuevo intento sin duplicar el error del proveedor.
+    if (Date.now() + delay + 5000 > deadline)
+      throw new GeminiError(
+        504,
+        "Se agotó el tiempo para reintentar con Gemini.",
+        nextModel,
+        0,
+      );
+    await new Promise<void>((resolve) => setTimeout(resolve, delay));
+    selected = nextModel;
+  }
+}
+
 export async function generateStage(
   agent: Agent,
   brand: Brand,
   input: Input,
+  onRetry?: (attempt: RetryAttempt) => Promise<void>,
+  deadline?: number,
 ): Promise<
   Usage & { output: Record<string, unknown>; fallbackStatus?: number }
 > {
@@ -356,21 +515,11 @@ export async function generateStage(
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey)
     throw new ApiError(503, "Configura Gemini para generar contenido.");
-  const override = agent.model_name.trim();
-  const model =
-    override.startsWith("gemini-") && override !== defaultModel
-      ? override
-      : process.env.GEMINI_MODEL?.trim() || defaultModel;
-  if (!/^gemini-[a-z0-9][a-z0-9.-]{0,125}$/.test(model))
-    throw new ApiError(400, "Revisa el nombre del modelo de Gemini.");
+  const model = modelFor(agent);
   const { task, schema } = specification(agent.key, input, brand);
   const instructions = prompt(agent, brand, input, task);
   const jsonSchema = providerSchema(schema);
-  const start = Date.now();
-  let response: Response;
-  let servedModel = model;
-  let fallbackStatus: number | undefined;
-  const attempt = (selected: string) => {
+  const send = (selected: string, timeout: number) => {
     const interactions = interactionsModel(selected);
     const path = interactions
       ? "interactions"
@@ -406,81 +555,29 @@ export async function generateStage(
       body: JSON.stringify(body),
       redirect: "error",
       cache: "no-store",
-      signal: AbortSignal.timeout(
-        Math.max(1, Math.min(30000, 55000 - (Date.now() - start))),
-      ),
+      signal: AbortSignal.timeout(timeout),
     });
   };
-  try {
-    response = await attempt(model);
-    // El presupuesto de 55 s por agente deja margen al correo y la persistencia
-    // dentro del límite de 300 s del proceso diario, incluso con las cuatro etapas.
-    if (model === hydrogen && temporary.has(response.status)) {
-      fallbackStatus = response.status;
-      for (const delay of [1000, 2000, 4000, 8000]) {
-        const pause = delay + Math.floor(Math.random() * 500);
-        if (Date.now() - start + pause + 4000 > 55000) break;
-        await response.body?.cancel();
-        await new Promise((resolve) => setTimeout(resolve, pause));
-        servedModel = backupModel;
-        response = await attempt(servedModel);
-        if (!temporary.has(response.status)) break;
-      }
-    }
-  } catch {
-    throw new ApiError(
-      502,
-      "Gemini no respondió a tiempo. Vuelve a intentarlo.",
-    );
-  }
-  if (!response.ok) {
-    if (response.status === 429)
-      throw new ApiError(
-        429,
-        "Gemini alcanzó el límite de solicitudes o de cuota.",
-      );
-    // Nunca persistir la respuesta del proveedor ni sus cabeceras de autenticación.
-    if ([400, 401, 403, 404].includes(response.status)) {
-      const message = await response
-        .json()
-        .then((b) => String(b?.error?.message ?? ""))
-        .catch(() => "");
-      const reason = /reported as leaked|leaked key/i.test(message)
-        ? "Google desactivó la llave expuesta. Crea una nueva en AI Studio y reemplázala en Vercel."
-        : /api key not valid|API_KEY_INVALID|invalid API key/i.test(message) ||
-            response.status === 401
-          ? "La llave de Gemini no es válida."
-          : response.status === 403
-            ? "Google denegó el acceso. Revisa los permisos de la llave y del modelo."
-            : response.status === 404
-              ? "El modelo solicitado no está disponible en este proyecto."
-              : /schema|response.format/i.test(message)
-                ? "Gemini rechazó el formato de respuesta estructurado."
-                : "Gemini no aceptó los parámetros de generación.";
-      throw new ApiError(502, reason + " (HTTP " + response.status + ")");
-    }
-    const detail =
-      fallbackStatus && servedModel === backupModel
-        ? `Hydrogen HTTP ${fallbackStatus}, Flash-Lite HTTP ${response.status}`
-        : `HTTP ${response.status}`;
-    throw new ApiError(
-      502,
-      `Gemini no está disponible por el momento (${detail}).`,
-    );
-  }
+  const { result, duration_ms, fallbackStatus } = await requestGeneration(
+    send,
+    model,
+    apiKey,
+    onRetry,
+    deadline,
+  );
   const {
     model: actual,
     tokens_input,
     tokens_output,
     content,
     complete,
-  } = generation(await response.json().catch(() => null), servedModel);
+  } = result;
   const [inputRate, outputRate] = prices(actual);
   const usage: Usage = {
     model: actual,
     tokens_input,
     tokens_output,
-    duration_ms: Date.now() - start,
+    duration_ms,
     cost_usd: Number(
       ((tokens_input * inputRate + tokens_output * outputRate) / 1e6).toFixed(
         8,

@@ -1,3 +1,4 @@
+import { checkProgram, scheduleApproved } from "./bufferStudio";
 import { logoReference } from "../logos";
 import { timingSafeEqual } from "node:crypto";
 import type { z } from "zod";
@@ -13,7 +14,7 @@ type Result = { ok: true; warning?: string };
 export function configuration(): Connections {
   return {
     gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
-    model: process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash",
+    model: process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite",
     resend: Boolean(process.env.RESEND_API_KEY?.trim()),
     emailReady: Boolean(
       process.env.EMAIL_FROM?.trim() &&
@@ -22,7 +23,7 @@ export function configuration(): Connections {
     ),
     cron: Boolean(process.env.CRON_SECRET?.trim()),
     storage: "Supabase",
-    publisher: "",
+    publisher: process.env.BUFFER_API_KEY?.trim() ? "Buffer · Bravat" : "",
   };
 }
 
@@ -44,7 +45,7 @@ export async function mutate(
   if (action.type === "review" && role !== "supervisor")
     throw new ApiError(
       403,
-      "Solo la supervisora puede decidir sobre una pieza.",
+      "Solo el Director Creativo puede decidir sobre una pieza.",
     );
   const db = serviceDatabase();
   if (action.type === "dispatch")
@@ -65,6 +66,7 @@ export async function mutate(
     !/^gemini-[a-z0-9][a-z0-9.-]{0,125}$/.test(action.model_name)
   )
     throw new ApiError(400, "Indica un modelo válido de Gemini.");
+  let reviewedBrand: Brand | undefined;
   if (action.type === "review" && action.action === "approved") {
     const current = await db
       .from("content_pieces")
@@ -91,6 +93,8 @@ export async function mutate(
         "No se pudo verificar la guía vigente de la marca.",
       );
     const currentBrand = config.data as Brand;
+    reviewedBrand = currentBrand;
+    if (action.program) checkProgram(currentBrand, piece, action);
     const issues = brandIssues(currentBrand, piece);
     const ref = logoReference(currentBrand, piece);
     if (!ref) issues.push("Falta el logo de la marca en Guía de marca.");
@@ -110,6 +114,28 @@ export async function mutate(
   if (error?.code === "P0001") throw new ApiError(409, error.message);
   if (error || !data)
     throw new ApiError(503, "No se pudo guardar la operación en Supabase.");
+  if (
+    action.type === "review" &&
+    action.action === "approved" &&
+    action.program &&
+    reviewedBrand
+  ) {
+    try {
+      return await scheduleApproved(
+        db,
+        userId,
+        data as Piece,
+        reviewedBrand,
+        action,
+      );
+    } catch {
+      return {
+        ok: true,
+        warning:
+          "Aprobación guardada. Verifica la cola de Buffer antes de realizar un envío manual.",
+      };
+    }
+  }
   if (producing) {
     const p = data as Piece;
     if (!p.assigned_agent_key)
@@ -136,7 +162,7 @@ export async function mutate(
       };
     }
   }
-  // Aprobar registra la decisión y se detiene aquí. No hay publicador conectado.
+
   return { ok: true };
 }
 
