@@ -1,5 +1,5 @@
 -- Generado con npm run seed:sql a partir de data/seed.ts.
--- En un proyecto nuevo, ejecuta primero 001_init.sql. Esta semilla no crea usuarios.
+-- En un proyecto nuevo, aplica todas las migraciones en orden. Esta semilla no crea usuarios.
 -- Para iniciar sin datos de demostración, cambia incluir_ejemplos a false antes de la primera ejecución.
 -- Ninguna aprobación de ejemplo proviene de una cuenta real. No se contactan servicios externos.
 begin;
@@ -51,6 +51,7 @@ insert into public.agents (id, key, name, role_description, system_prompt, model
   ('ffffffff-0002-4000-8000-000000000007', 'smm', 'Gestor de redes sociales', 'Programa contenido aprobado y registra resultados por canal.', 'Exige la aprobación humana vigente de la pieza antes de programar. Publica solo la versión aprobada, en la fecha y canales indicados. Ante cambios o falta de aprobación, detén la tarea. Evita duplicados usando el identificador de la pieza y del canal. Registra enlace, fecha y métricas por canal.', 'Autorización manual', true, 7)
 on conflict do nothing;
 
+perform public.studio_seed_bravat_learnings();
 if incluir_ejemplos then
 insert into public.trends (id, brand_id, title, summary, source_url, hook_suggestion, channel_fit, impact_score, status, created_at, is_sample) values
   ('ffffffff-0003-4000-8000-000000000001', 'ffffffff-0001-4000-8000-000000000001', 'La primera respuesta por WhatsApp', 'Revisar las herramientas de WhatsApp Business y mostrar cómo responder una pregunta de disponibilidad sin perder el contexto.', 'https://business.whatsapp.com/', '¿Tu prospecto pidió el precio y recibió un catálogo?', array['instagram','facebook']::text[], 96, 'new', now() - interval '3 hours', true),
