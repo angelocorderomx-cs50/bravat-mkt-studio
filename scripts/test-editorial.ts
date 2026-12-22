@@ -9,7 +9,7 @@ async function verify() {
   const [base, other] = makeSeed().brands;
   const section =
     "## Mix semanal de contenido\n- **35% Propiedades destacadas:** venta.\n- **25% Captación:** reportes.\n- **25% Educación:** tips.\n- **15% Confianza:** equipo.\n\n## CTAs aprobados\n- Otro tema";
-  const b = { ...other, brand_md: section };
+  const b = { ...other, brand_md: section, logo_path: null as string | null };
   const counts = new Map<string, number>();
   for (let i = 0; i < 20; i++) {
     const pick = editorialDay(b, add("2026-12-22", i));
@@ -67,6 +67,8 @@ async function verify() {
   await assert.rejects(() => mutate(reviewer, "supervisor", action), /Bravat/);
   assert.equal(decisions, 0);
   text = "Qué revisar durante tu visita en Playas de Tijuana";
+  await assert.rejects(() => mutate(reviewer, "supervisor", action), /logo/);
+  b.logo_path = "/assets/grupo-corca-logo.png";
   await mutate(reviewer, "supervisor", action);
   assert.equal(decisions, 1);
   assert.notEqual(base.id, b.id);

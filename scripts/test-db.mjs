@@ -45,6 +45,7 @@ async function verify() {
   await db.exec(migration);
   await db.exec(protectTests);
   await db.exec(readFileSync("supabase/migrations/003_pipeline_diario.sql","utf8"));
+  await db.exec(readFileSync("supabase/migrations/004_logos.sql","utf8"));
   await db.exec(seed.replace("incluir_ejemplos boolean := true", "incluir_ejemplos boolean := false"));
   assert.equal(await first("select count(*)::int from content_pieces"), 0);
   assert.equal(await first("select count(*)::int from brands"), 2);
@@ -156,7 +157,18 @@ async function verify() {
   await run("designer",design);
   await run("video",video);
   await fails(act(approve), /cambió/);
+  const beforeLogo = (await getPiece(id)).updated_at;
+  await db.query("update brands set logo_path=null where id=$1",[brand.id]);
+  await fails(act({...approve,expected_updated_at:beforeLogo}),/cambió/);
+  await fails(act({...approve,expected_updated_at:(await getPiece(id)).updated_at}),/logo/);
+  await fails(db.query("update brands set logo_path='/assets/grupo-corca-logo.png' where id=$1",[brand.id]),/valid_studio_logo/);
+  await db.query("update brands set logo_path='/assets/bravat-logo.png' where id=$1",[brand.id]);
   const reviewed = await act({ ...approve, expected_updated_at:(await getPiece(id)).updated_at });
+  assert.equal(reviewed.logo_path,"/assets/bravat-logo.png");
+  await db.query("update brands set logo_path=$2 where id=$1",[brand.id,"storage://studio-art/"+brand.id+"/logos/"+randomUUID()+".png"]);
+  assert.equal((await getPiece(id)).logo_path,reviewed.logo_path);
+  await fails(db.query("update content_pieces set logo_path=null where id=$1",[id]),/logo/);
+  console.log("✓ La revisión exige el logo correcto y conserva su versión aunque cambie la marca.");
   assert.equal(reviewed.status,"approved");
   await fails(act(approve), /pendiente/);
   const inFuture = new Date(Date.now()+3_600_000).toISOString();
