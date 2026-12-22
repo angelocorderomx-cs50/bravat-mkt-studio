@@ -12,17 +12,22 @@ La configuración reconoce llaves presentes. La prueba y el historial de ejecuci
 
 ## Accesos
 
-En **Ajustes → Mi cuenta** se puede establecer una contraseña durante los primeros 30 minutos de una sesión iniciada con contraseña. Para cambiar de correo se requiere la contraseña actual y confirmación en ambos buzones. El correo de avisos elegido explícitamente por el Director Creativo tiene prioridad sobre el predeterminado para los avisos diarios. El botón de prueba usa siempre la dirección de Vercel. El administrador no puede aprobar contenido ni reasignar esa función.
+En **Ajustes → Usuarios**, un Admin puede invitar a más personas, revisar el correo antes de enviarlo, reenviar o cancelar una invitación. El enlace permite elegir una contraseña y se usa una sola vez en las siguientes 48 horas. Una nueva invitación invalida el enlace anterior. Resend envía el correo desde el dominio configurado en Studio.
 
-Para dar de alta al Director Creativo, en el proyecto exclusivo de Studio abre **Supabase → Authentication → Users**. Crea una cuenta individual con la dirección verificada de la persona que revisará las piezas. Para otorgarle el único rol de aprobación, sustituye el UUID de esa cuenta en el SQL Editor y ejecuta una sola vez.
+- **Admin** administra usuarios y conexiones. También revisa, aprueba y publica.
+- **Director** revisa, aprueba y publica. Ambos perfiles pueden pedir cambios, rechazar y subir referencias visuales.
 
-```sql
-insert into public.studio_members (user_id, role)
-select id, 'supervisor' from auth.users
-where id = 'UUID_DEL_DIRECTOR_CREATIVO'::uuid and email_confirmed_at is not null;
-```
+Cada persona puede actualizar sus datos en **Ajustes → Mi cuenta**. Las notificaciones editoriales se envían por separado. El botón de prueba usa la dirección de Vercel. La base conserva el identificador histórico `supervisor` para Director.
 
-La cuenta de administración usa el rol `admin`. Solo se admite una cuenta por rol. Mantén el registro público desactivado. En **Authentication → URL Configuration** indica la URL del estudio y permite el retorno a `/ajustes`. Para recibir cambios de correo y enlaces de recuperación fuera del equipo de Supabase, configura [SMTP](https://supabase.com/docs/guides/auth/auth-smtp) en Auth. Puedes utilizar el dominio de Resend para ello. El envío editorial y el correo de Auth son configuraciones distintas.
+Mantén el registro público desactivado. Para cambios de correo y recuperación de contraseña configura [SMTP en Supabase Auth](https://supabase.com/docs/guides/auth/auth-smtp) y autoriza el retorno a `/ajustes`. La invitación de Studio se envía directamente con Resend.
+
+## Revisión y dirección de arte
+
+En **Pipeline**, arrastra la tarjeta a una etapa disponible o usa **Mover**. Para corregir, indica el agente y la nota. Para rechazar, escribe el motivo. La aprobación abre la confirmación de canales y horario. La pieza conserva el historial de decisiones.
+
+En **Guía de marca**, sube referencias JPG, PNG o WebP de hasta 4 MB. Se consultan hasta tres referencias recientes de la marca. El servidor elimina metadatos y envía versiones reducidas a Gemini cuando prepara la dirección visual. El arte usa el logo y los recursos propios de la marca.
+
+En **Agentes** abre una ejecución para revisar su calidad. Los cuatro primeros agentes revisan y mejoran su propuesta en la misma respuesta de Gemini. Diseño, Video y Redes tienen controles locales de composición, guion y salida por canal. Diseño considera tendencias guardadas de la marca, ejemplos aprobados y composiciones recientes. Video indica si su revisión aplica.
 
 ## Guías activas y control de marca
 
@@ -41,7 +46,7 @@ En **Guía de marca** aparece el enfoque de hoy. Los porcentajes de la sección 
 - Vercel llama a `GET /api/cron/daily-pipeline` a las **15:00 UTC** de cada día. Equivale a las 7 de la mañana de Tijuana en invierno y a las 8 en verano. El horario efectivo depende de la precisión del plan. Se comprueba `Authorization: Bearer <CRON_SECRET>` en el servidor. El botón usa POST en la misma ruta y comprueba la sesión personal.
 - Solo Bravat tiene activa la generación diaria y el botón manual. Grupo Corca conserva sus materiales en el estudio. Hay un turno por fecha de Tijuana. Las solicitudes concurrentes no duplican piezas. Si falla la generación, se puede reintentar. Cuando una ejecución se corta, el turno expira tras seis minutos.
 - Investigación propone tres ideas editoriales por marca. Son propuestas de IA, sin afirmar que se midió una tendencia en tiempo real. Dirección elige una y prepara el brief. Contenido escribe el guion y Redacción adapta el texto para Google Business Profile, Facebook, Instagram y TikTok. El historial guarda el modelo devuelto por Google, consumo y costo estimado en dólares. La cuota gratuita puede reducir la factura.
-- Las dos ideas restantes quedan en Tendencias. El contenido nuevo espera siempre la decisión humana. El Director Creativo puede aprobar, pedir una corrección o rechazar con motivo en `POST /api/actions/review-piece`. La misma versión solo se puede revisar una vez. La corrección ejecuta únicamente al agente elegido y regresa a la bandeja. Si el proveedor falla, el encargo queda en el tablero para reintentar.
+- Las dos ideas restantes quedan en Tendencias. El contenido nuevo espera siempre la decisión humana. Cada Admin o Director puede aprobar, pedir una corrección o rechazar con motivo en `POST /api/actions/review-piece`. La misma versión solo se puede revisar una vez. La corrección ejecuta únicamente al agente elegido y regresa a la bandeja. Si el proveedor falla, el encargo queda en el tablero para reintentar.
 - Studio compone cada lámina con el logo y un recorte temático de la app para Bravat o una fotografía ilustrativa para Grupo Corca. Video entrega un guion y una portada. La publicación de video requiere el archivo final con el logo confirmado.
 
 ## Proyecto independiente
@@ -74,11 +79,11 @@ Abre una pieza en **Aprobaciones** y elige el canal. Cada lámina se descarga po
 
 1. Aplica `005_buffer.sql` una sola vez. Guarda `BUFFER_API_KEY` como secreto de Production en el proyecto de Studio. El modo demo funciona sin esta llave.
 2. En **Bravat → Ajustes → Canales y Conexiones**, prueba la conexión y sincroniza. Vincula las cuentas de Bravat según su nombre y organización. Activa solo las redes que quieras usar. La sincronización conserva las pausas y deshabilita los canales desconectados.
-3. En **Aprobaciones**, el Director Creativo elige **Aprobar y programar**, comprueba las cuentas y confirma una fecha de Tijuana o deja la fecha vacía para usar la cola de Buffer. Aprobar sin programar nunca envía publicaciones. Grupo Corca no puede usar esta integración.
+3. En **Aprobaciones**, un Admin o Director selecciona **Aprobar**, confirma las cuentas y elige **Ahora** o **Elegir fecha** con hora de Tijuana. Aprobar sin programar nunca envía publicaciones. Grupo Corca no puede usar esta integración.
 
 `GET /api/channels/buffer/sync` devuelve la última sincronización. POST con `action` igual a `test`, `sync` o `assign` comprueba la llave, actualiza el catálogo de todas las organizaciones o configura un vínculo. Solo administración puede modificar los canales. Todo el tráfico a Buffer utiliza [GraphQL](https://developers.buffer.com/guides/posts-and-scheduling.html) en `https://api.buffer.com`. Al revisar, las láminas se preparan en privado. Solo después de aprobar se copian las destinadas a redes conectadas al espacio público `studio-published` con rutas aleatorias. Google Business Profile recibe la portada. Los videos necesitan una URL HTTPS pública directa. [Buffer retira la recepción de medios por URL el 14 de abril de 2027](https://buffer.com/resources/api-media-uploads/). Antes de esa fecha habrá que migrar a la carga de archivos de Buffer y sus identificadores.
 
-Si faltan canales, la pieza queda aprobada y se conservan los identificadores confirmados por red. Verifica en Buffer cualquier respuesta incierta antes de copiar el texto para publicación manual. No se reenvía automáticamente una mutación de publicación. Cada envío o incidencia aparece en Agentes. El estado programado indica aceptación en Buffer, sin afirmar que ya se publicó en la red.
+Si faltan canales, la pieza queda aprobada y se conservan los identificadores confirmados por red. Verifica en Buffer cualquier respuesta incierta antes de copiar el texto para publicación manual. No se reenvía automáticamente una mutación de publicación. Cada envío o incidencia aparece en Agentes. Studio confirma el estado con Buffer al consultar el tablero y en el ciclo diario. Solo muestra la pieza como publicada cuando todas las redes elegidas confirman el envío.
 
 ## Memoria editorial
 
