@@ -117,4 +117,3 @@ npm start
 `npm test` usa PostgreSQL en memoria con sustitutos de Auth y Storage, solicitudes HTTP simuladas y el motor local de demostración. No usa las credenciales de producción. `npm run build` ejecuta ESLint sin advertencias permitidas y Next.js con validación estricta de TypeScript. Para regenerar las muestras a partir de [data/seed.ts](data/seed.ts) ejecuta `npm run seed:sql`. Para regenerar los SVG usa `npm run seed:art`.
 
 Antes de operar con cuentas de redes reales prueba el recorrido completo en ensayo, incluido el rechazo, la corrección, la pausa de un agente y la entrega duplicada de un webhook. Valida los enlaces y permisos de los videos desde las cuentas que los utilizarán.
-

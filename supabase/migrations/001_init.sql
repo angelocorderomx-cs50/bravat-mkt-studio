@@ -148,6 +148,11 @@ create index runs_history on public.agent_runs (brand_id, agent_key, created_at 
 create index runs_piece on public.agent_runs (piece_id, created_at desc);
 create unique index runs_exclusive_piece on public.agent_runs (piece_id) where status = 'running';
 create unique index runs_exclusive_research on public.agent_runs (brand_id) where status = 'running' and piece_id is null;
+create index runs_by_agent on public.agent_runs (agent_key, created_at desc);
+create index runs_piece_brand on public.agent_runs (piece_id, brand_id, created_at desc);
+create index runs_requester on public.agent_runs (requested_by);
+create index events_target on public.approval_events (target_agent_key, created_at desc);
+create index pieces_owner on public.content_pieces (assigned_agent_key, status);
 create index metrics_day on public.channel_metrics (recorded_at, channel);
 
 create function public.studio_touch() returns trigger
