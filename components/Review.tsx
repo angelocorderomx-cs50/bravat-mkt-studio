@@ -265,6 +265,25 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
     p.assigned_agent_key || (p.status === "published" ? "smm" : null);
   const assigned = db.agents.find((a) => a.key === owner);
   const pending = p.status === "pending_approval";
+  const trend = db.trends.find(
+    (t) => t.id === p.trend_id && t.brand_id === p.brand_id,
+  );
+  // Misma identificación que studio_n8n_test en la migración 002.
+  const n8nTest =
+    /\[PRUEBA N8N\]/i.test(
+      JSON.stringify([
+        p.title,
+        p.goal,
+        p.pillar,
+        p.brief,
+        p.script,
+        p.copy_by_channel,
+        p.hooks_ab,
+        p.cta,
+        p.design_assets,
+        trend?.title,
+      ]),
+    ) || /#prueba-n8n$/i.test(trend?.source_url ?? "");
   const [viewedAt] = useState(() => Date.now());
   const scheduleDue =
     p.status === "scheduled" &&
@@ -274,6 +293,8 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
   const message = (s: string) => problem(s);
   async function review() {
     if (!decision) return;
+    if (n8nTest && decision !== "rejected")
+      return message("Solo puedes rechazar y archivar esta prueba.");
     if (decision !== "approved" && !comment.trim())
       return message("Agrega una nota para continuar.");
     const saved = await act(
@@ -301,6 +322,7 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
   }
   async function execute() {
     if (!owner) return;
+    if (n8nTest && owner === "smm") return;
     const scheduled_for = date ? instant(date) : null;
     if (
       p.status === "approved" &&
@@ -390,6 +412,13 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
               {" · " + warning.join(", ")}
             </div>
           )}
+          {n8nTest && (
+            <div className="notice">
+              Prueba de conexión con n8n. La aprobación y la publicación están
+              bloqueadas.
+              {pending && " Rechaza la pieza para terminar el ensayo."}
+            </div>
+          )}
           {p.is_sample ? (
             <p className="notice">
               Ejemplo de consulta. Las acciones están bloqueadas para proteger
@@ -398,27 +427,31 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
           ) : pending ? (
             user.role === "supervisor" ? (
               <div className="stack decisions">
-                <button
-                  className="primary approve"
-                  onClick={() => {
-                    problem("");
-                    decide("approved");
-                  }}
-                >
-                  <CircleCheckBig size={19} />
-                  Aprobar y pasar al SMM
-                </button>
-                <div className="flex gap-2">
+                {!n8nTest && (
                   <button
-                    className="btn flex-1"
+                    className="primary approve"
                     onClick={() => {
                       problem("");
-                      decide("changes_requested");
+                      decide("approved");
                     }}
                   >
-                    <MessageSquareText size={16} />
-                    Pedir cambios
+                    <CircleCheckBig size={19} />
+                    Aprobar y pasar al SMM
                   </button>
+                )}
+                <div className="flex gap-2">
+                  {!n8nTest && (
+                    <button
+                      className="btn flex-1"
+                      onClick={() => {
+                        problem("");
+                        decide("changes_requested");
+                      }}
+                    >
+                      <MessageSquareText size={16} />
+                      Pedir cambios
+                    </button>
+                  )}
                   <button
                     className="danger"
                     onClick={() => {
@@ -437,7 +470,7 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
               </div>
             )
           ) : (
-            owner && (
+            owner && !(n8nTest && owner === "smm") && (
               <div className="stack decisions">
                 <h3>
                   {assigned?.name}
@@ -584,7 +617,7 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
           )}
         </section>
       </div>
-      {decision && (
+      {decision && (!n8nTest || decision === "rejected") && (
         <Modal
           title={
             decision === "approved"

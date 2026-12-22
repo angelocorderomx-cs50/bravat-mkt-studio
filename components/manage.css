@@ -480,3 +480,35 @@
     justify-content: space-between;
   }
 }
+.mg-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mg-account-actions .btn {
+  flex: 1 1 auto;
+}
+.mg-notifications {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.mg-notifications > div {
+  min-width: 0;
+}
+.mg-notifications .textBtn {
+  min-height: 38px;
+}
+@media (max-width: 520px) {
+  .mg-account-form input {
+    font-size: 16px;
+  }
+  .mg-account-form .mg-buttons .primary,
+  .mg-account-actions .btn {
+    min-height: 44px;
+    flex: 1 1 100%;
+  }
+  .mg-account-form .mg-buttons {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+}

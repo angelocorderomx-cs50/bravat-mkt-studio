@@ -41,12 +41,13 @@ git push -u origin main
 
 ## Instalar Supabase
 
-**Si las ocho tablas ya existen, omite la instalación y ve a los accesos.** La migración se ejecuta una sola vez, en un proyecto nuevo y vacío.
+Ejecuta cada migración una sola vez y en orden. Si las ocho tablas ya existen, omite la primera migración y revisa si falta la segunda antes de usar n8n.
 
 1. En [Supabase](https://supabase.com/dashboard) elige **New project**. Selecciona la organización, escribe **bravat-mkt-studio**, guarda la contraseña de la base en un gestor de contraseñas y elige la región. Verifica el identificador del proyecto antes de usar el editor.
 2. En **SQL Editor → New query** pega el contenido completo de [001_init.sql](supabase/migrations/001_init.sql) y ejecuta **Run**. La transacción crea las tablas, índices, disparadores, funciones, políticas RLS y el bucket privado `studio-art`.
-3. Abre una consulta nueva con [seed.sql](supabase/seed.sql). Para producción cambia `incluir_ejemplos boolean := true` por `incluir_ejemplos boolean := false` antes de ejecutar. Así se crean únicamente las dos marcas y los siete agentes. Para una base de ensayo puedes incluir ejemplos. Se marcan como solo lectura y no se envían a los canales reales. Cambiar la opción después de cargar ejemplos no los borra.
-4. Ejecuta esta verificación. Debes obtener dos marcas, siete agentes y ocho tablas protegidas en un proyecto nuevo.
+3. Ejecuta [002_proteger_pruebas.sql](supabase/migrations/002_proteger_pruebas.sql) para que ninguna pieza de ensayo pueda aprobarse, programarse o publicarse.
+4. Abre una consulta nueva con [seed.sql](supabase/seed.sql). Para producción cambia `incluir_ejemplos boolean := true` por `incluir_ejemplos boolean := false` antes de ejecutar. Así se crean únicamente las dos marcas y los siete agentes. Para una base de ensayo puedes incluir ejemplos. Se marcan como solo lectura y no se envían a los canales reales. Cambiar la opción después de cargar ejemplos no los borra.
+5. Ejecuta esta verificación. Debes obtener dos marcas, siete agentes y ocho tablas protegidas en un proyecto nuevo.
 
 ```sql
 select (select count(*) from public.brands) as marcas,
@@ -69,6 +70,14 @@ insert into public.studio_members (user_id, role) values
 ```
 
 Una sesión de Auth sin membresía no tiene acceso. El navegador recibe cookies de sesión HttpOnly. La lectura requiere RLS y las escrituras pasan por rutas del servidor y funciones de PostgreSQL. El cliente no puede concederse un rol, crear una aprobación directa ni avanzar el estado por su cuenta.
+
+### Administrar la cuenta
+
+En **Ajustes → Mi cuenta** cada integrante administra sus propios datos. Para establecer una contraseña hay que haber iniciado sesión con contraseña en los últimos 30 minutos. Usa al menos 12 caracteres. Para cambiar el correo de acceso, ingresa la contraseña vigente y confirma el cambio en los dos buzones. La membresía se asocia al identificador de Auth y se conserva al cambiar de dirección.
+
+En **Authentication → URL Configuration** usa la dirección de producción como Site URL y agrega `https://bravat-mkt-studio.vercel.app/ajustes` a las direcciones de retorno. Si cambias el dominio, actualiza también `emailRedirectTo` en [session.ts](lib/server/session.ts). Configura [SMTP propio](https://supabase.com/docs/guides/auth/auth-smtp) para que Auth pueda entregar confirmaciones a direcciones ajenas al equipo de Supabase.
+
+**Correo para avisos** usa inicialmente el correo de acceso. Editarlo solo cambia el destino de las notificaciones futuras. No concede acceso a la aplicación ni habilita envíos automáticos.
 
 ## Variables e instalación privada
 
@@ -97,7 +106,7 @@ Usa las claves del proyecto exclusivo del estudio en **Project Settings → API 
 
 ## Automatización posterior con n8n
 
-La [guía de integración](docs/n8n.md) incluye las entradas y salidas JSON, la carga privada y los reintentos. Primero crea un flujo de prueba sin credenciales de publicación. Configura el disparador con Header Auth y conecta una rama por agente. Después agrega los modelos, el almacenamiento externo y las cuentas de redes únicamente en las ramas correspondientes.
+La [guía de integración](docs/n8n.md) incluye las entradas y salidas JSON, la carga privada y los reintentos. Para probar la conexión, importa [Bravat_n8n_prueba.json](docs/Bravat_n8n_prueba.json) y sigue la [guía de prueba](docs/Prueba_n8n.md). Este flujo no necesita créditos de IA ni credenciales de publicación. Configura el disparador con Header Auth y conecta una rama por agente. Después agrega los modelos, el almacenamiento externo y las cuentas de redes únicamente en las ramas correspondientes.
 
 - `POST /api/actions/dispatch-agent` inicia una tarea autorizada. n8n puede continuar una programación ya autorizada.
 - `POST /api/webhooks/agent-update` recibe el resultado estructurado de una ejecución con `x-webhook-secret`.

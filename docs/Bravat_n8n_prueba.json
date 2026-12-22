@@ -1,0 +1,114 @@
+{
+  "name": "Bravat MKT Studio · Ensayo sin publicación",
+  "active": false,
+  "nodes": [
+    {
+      "id": "14239a79-8895-415c-b1c1-c43dc0e62429",
+      "name": "Recibir tarea de Studio",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "position": [
+        -320,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "bravat-studio-prueba",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {
+          "responseCode": {
+            "values": {
+              "responseCode": 202
+            }
+          },
+          "noResponseBody": true
+        }
+      },
+      "notes": "Selecciona la credencial Header Auth del estudio. Usa la URL de producción.",
+      "notesInFlow": true,
+      "webhookId": "2fa50c2a-8404-4a7b-83ee-1b173748b118"
+    },
+    {
+      "id": "366bdcf8-4740-4d10-a837-1f4b53416834",
+      "name": "Preparar muestra sin publicar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        20,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Solo procesa muestras identificadas. Nunca usa llaves ni URL incluidas en el cuerpo.\nconst job = $input.first().json.body;\nconst uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;\nif (!job || typeof job.run_id !== 'string' || !uuid.test(job.run_id)) {\n  throw new Error('Falta el identificador de la ejecución de Studio.');\n}\nconst base = { run_id: job.run_id, model_used: 'prueba-n8n-sin-ia', tokens_input: 0, tokens_output: 0, cost_usd: 0 };\nconst fail = (error_message) => [{ json: { ...base, status: 'failed', error_message } }];\nconst ok = (output, detail) => [{ json: { ...base, status: 'succeeded', output_preview: '[PRUEBA N8N] ' + detail, output } }];\nconst key = job.agent?.key;\nconst brand = job.brand;\nconst p = job.piece;\nconst t = job.trend;\nconst root = 'https://bravat-mkt-studio.vercel.app';\nconst source = root + '/ajustes#prueba-n8n';\nconst marker = '[PRUEBA N8N]';\nif (key === 'smm') return fail('El flujo de prueba no programa, publica ni captura métricas.');\nif (!brand?.id || !['bravat', 'grupo-corca'].includes(brand.slug)) return fail('Selecciona Bravat o Grupo Corca para esta prueba.');\nif (job.scheduled_for != null) return fail('El flujo de prueba no acepta fechas de publicación.');\nconst title = marker + ' Verificación ' + job.run_id.slice(0, 8);\nconst idea = {\n  title,\n  summary: 'Esta idea comprueba la conexión con Studio. Es ficticia y no contiene investigación de mercado.',\n  source_url: source,\n  hook_suggestion: '¿Quién hará la siguiente llamada de seguimiento?',\n  channel_fit: ['instagram', 'facebook'],\n  impact_score: 1\n};\nif (key === 'researcher' && p === null && t === null) {\n  return ok(idea, 'Conexión recibida. Idea ficticia creada.');\n}\nif (!p || !t || !p.id || !t.id || p.is_sample || t.is_sample ||\n    p.brand_id !== brand.id || t.brand_id !== brand.id || p.trend_id !== t.id ||\n    t.source_url !== source || t.title !== p.title ||\n    !/^\\[PRUEBA N8N\\] Verificación [0-9a-f]{8}$/i.test(p.title) ||\n    p.assigned_agent_key !== key) {\n  return fail('El flujo de ensayo acepta exclusivamente las piezas creadas a partir de su propia tendencia de prueba.');\n}\nif (['approved','scheduled','published','rejected','pending_approval'].includes(p.status)) {\n  return fail('La pieza no está en producción editorial.');\n}\nconst expected = {idea: 'director', brief_ready: 'creator', script_ready: 'copy', copy_ready: 'designer'};\nif (p.status !== 'changes_requested' && expected[p.status] !== key) return fail('Esta etapa está fuera del flujo de prueba.');\nif (!['carousel','text_post','gbp_update','single_image'].includes(p.format)) {\n  return fail('Esta prueba no produce video. Usa texto, imagen o carrusel.');\n}\nif (!Array.isArray(p.channels) || !p.channels.length || p.channels.length > 4 ||\n    p.channels.some(c => !['gbp','facebook','instagram','tiktok'].includes(c)) ||\n    new Set(p.channels).size !== p.channels.length) return fail('Selecciona canales válidos.');\nconst cta = 'Rechaza esta prueba al terminar la revisión.';\nconst hook = idea.hook_suggestion;\nif (key === 'researcher') return ok(idea, 'Revisión simulada de la idea.');\nif (key === 'director') {\n  return ok({\n    brief: { audiencia: 'Equipo de prueba', tono: 'Interno', uso: 'Verificar el flujo sin publicar', cta },\n    pillar: 'Prueba de conexión', goal: 'Comprobar la bandeja de revisión sin publicar.',\n    format: p.format, channels: p.channels\n  }, 'Brief de prueba listo.');\n}\nif (key === 'creator') {\n  const body = p.format === 'carousel'\n    ? 'Lámina 1 · ' + hook + '\\nLámina 2 · Registra la próxima llamada y su responsable.\\nLámina 3 · ' + cta\n    : hook + '\\nRegistra la próxima llamada y su responsable.\\n' + cta;\n  return ok({script: marker + ' Material interno.\\n' + body}, 'Guion de prueba listo.');\n}\nif (key === 'copy') {\n  const phrases = {\n    instagram: '¿Ya definiste el siguiente paso?',\n    facebook: '¿Qué anotas después de cada llamada?',\n    tiktok: 'Cada llamada merece un siguiente paso.',\n    gbp: 'Consulta el horario de seguimiento.'\n  };\n  const copy_by_channel = {};\n  for (const channel of p.channels) {\n    copy_by_channel[channel] = marker + ' Material interno. ' + phrases[channel] + ' Evita publicar esta pieza.';\n  }\n  return ok({copy_by_channel, hooks_ab: {a: hook, b: '¿Cuándo volverás a llamar?'}, cta, hashtags: ['#PruebaInterna']}, 'Textos internos por canal listos.');\n}\nif (key === 'designer') {\n  if (!['single_image','carousel'].includes(p.format)) return fail('El formato de prueba no usa diseño.');\n  const design_assets = ['1:1','4:5','9:16'].map(ratio => ({\n    ratio, label: marker + ' Arte de muestra ' + ratio,\n    url: root + '/arte/' + brand.slug + '/1-' + ratio.replace(':', '') + '.svg'\n  }));\n  return ok({design_assets}, 'Artes de muestra vinculados.');\n}\nreturn fail('Este agente no tiene una acción de prueba.');"
+      },
+      "notes": "Acepta muestras identificadas y bloquea video y redes. No llama a modelos de IA.",
+      "notesInFlow": true
+    },
+    {
+      "id": "9ea88654-dee5-45ce-940d-2f8190c89268",
+      "name": "Devolver resultado a Studio",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        370,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://bravat-mkt-studio.vercel.app/api/webhooks/agent-update",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ $json }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "notes": "Selecciona la misma credencial Header Auth. El destino de este nodo es fijo.",
+      "notesInFlow": true
+    }
+  ],
+  "connections": {
+    "Recibir tarea de Studio": {
+      "main": [
+        [
+          {
+            "node": "Preparar muestra sin publicar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar muestra sin publicar": {
+      "main": [
+        [
+          {
+            "node": "Devolver resultado a Studio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Tijuana",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  },
+  "pinData": {},
+  "tags": []
+}

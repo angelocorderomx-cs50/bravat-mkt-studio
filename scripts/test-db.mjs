@@ -6,6 +6,7 @@ import { PGlite } from "@electric-sql/pglite";
 
 const db = new PGlite();
 const migration = readFileSync("supabase/migrations/001_init.sql", "utf8");
+const protectTests = readFileSync("supabase/migrations/002_proteger_pruebas.sql", "utf8");
 const seed = readFileSync("supabase/seed.sql", "utf8");
 const supervisor = randomUUID(), admin = randomUUID(), outsider = randomUUID();
 
@@ -42,6 +43,7 @@ async function verify() {
   grant select, insert on storage.objects to authenticated;
   `);
   await db.exec(migration);
+  await db.exec(protectTests);
   await db.exec(seed.replace("incluir_ejemplos boolean := true", "incluir_ejemplos boolean := false"));
   assert.equal(await first("select count(*)::int from content_pieces"), 0);
   assert.equal(await first("select count(*)::int from brands"), 2);
@@ -191,6 +193,52 @@ async function verify() {
     await fails(dispatch(p.id,"smm"), /etapa/);
   }
   console.log("✓ Los cinco formatos llegan a revisión. Las piezas rechazadas quedan bloqueadas.");
+
+  const marker = "[PRUEBA N8N] Verificación 1234abcd";
+  const source = "https://bravat-mkt-studio.vercel.app/ajustes#prueba-n8n";
+  async function readyForReview(topic, script) {
+    await finish(await dispatch(null,"researcher"),topic);
+    const trend_id = await first("select id from trends where not is_sample and status='new'");
+    const p = await act({ ...conversion, trend_id, format:"text_post" });
+    await finish(await dispatch(p.id,"director"),{ ...brief, format:"text_post" });
+    await finish(await dispatch(p.id,"creator"),{ script });
+    await finish(await dispatch(p.id,"copy"),copy);
+    return getPiece(p.id);
+  }
+  for (const [topic,script] of [
+    [{ ...idea, title:marker }, "Texto común"],
+    [{ ...idea, source_url:source }, "Texto común"],
+    [idea, marker.toLowerCase()],
+  ]) {
+    const p = await readyForReview(topic,script);
+    assert.equal(p.status,"pending_approval");
+    // Sigue protegida aunque solo la tendencia o el texto conserven la marca.
+    await db.query("update content_pieces set title='Otro título' where id=$1",[p.id]);
+    const review = { ...approve, piece_id:p.id, expected_updated_at:(await getPiece(p.id)).updated_at };
+    await fails(act(review), /prueba de n8n/);
+    await fails(act({ ...review, action:"changes_requested", target_agent_key:"researcher", comment:"Cambiar idea" }), /prueba de n8n/);
+    for (const status of ["scheduled","published"]) {
+      await fails(db.query("update content_pieces set status=$2 where id=$1",[p.id,status]), /prueba de n8n/);
+    }
+    await fails(db.query("update content_pieces set trend_id=null, script='' where id=$1",[p.id]), /identificación/);
+    await fails(dispatch(p.id,"smm"), /etapa/);
+    assert.equal(await first("select count(*)::int from approval_events where piece_id=$1",[p.id]),0);
+    const rejected = await act({ ...review, action:"rejected", comment:"Fin del ensayo" });
+    assert.equal(rejected.status,"rejected");
+  }
+
+  // La aprobación histórica y un trabajo ya iniciado pierden validez si la
+  // fuente resulta ser de prueba, aunque la pieza no haya cambiado.
+  const prior = await readyForReview(idea,"Contenido ordinario");
+  await act({ ...approve, piece_id:prior.id, expected_updated_at:prior.updated_at });
+  const priorRun = await dispatch(prior.id,"smm");
+  await db.query("update trends set source_url=$2 where id=$1",[prior.trend_id,source]);
+  await fails(db.query("update trends set source_url=$2 where id=$1",[prior.trend_id,idea.source_url]), /identificación/);
+  await fails(finish(priorRun,{ scheduled_for:inFuture }), /aprobación/);
+  await update({ run_id:priorRun.run_id, status:"failed", error_message:"Ensayo bloqueado" });
+  await fails(dispatch(prior.id,"smm"), /aprobación/);
+  assert.equal((await getPiece(prior.id)).scheduled_for,null);
+  console.log("✓ Las pruebas de n8n solo admiten rechazo. La API bloquea envíos y resultados de redes.");
 }
 
 try {

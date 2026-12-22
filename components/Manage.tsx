@@ -31,6 +31,7 @@ import {
 import { dateLabel, dollars, rate, roles } from "../lib/studio";
 import type { Agent, AgentKey, Run } from "../lib/types";
 import { Empty, Heading, Modal, useStudio } from "./ui";
+import { Account } from "./Account";
 import "./manage.css";
 
 const agentIcons = {
@@ -940,6 +941,7 @@ export function Settings() {
       </Heading>
       <div className="mg-settings">
         <div className="stack">
+          {!demo && <Account />}
           <section className="card stack">
             <div className="mg-line">
               <h2>Integraciones</h2>
@@ -971,22 +973,24 @@ export function Settings() {
                 : "Los proveedores se definen en el servidor. El estado de configuración de n8n y sus servicios externos no prueba que estén disponibles."}
             </p>
           </section>
-          <section className="card stack">
-            <div className="mg-line">
-              <h2>Acceso y aprobación</h2>
-              <ShieldCheck size={20} />
-            </div>
-            <div className="mg-line">
-              <strong className="mg-account">{user.email}</strong>
-              <span className="mg-tag mg-running">
-                {user.role === "supervisor" ? "Supervisora" : "Administrador"}
-              </span>
-            </div>
-            <p>
-              La supervisora tiene la decisión final. El gestor de redes solo
-              recibe piezas que ella aprueba.
-            </p>
-          </section>
+          {demo && (
+            <section className="card stack">
+              <div className="mg-line">
+                <h2>Acceso y aprobación</h2>
+                <ShieldCheck size={20} />
+              </div>
+              <div className="mg-line">
+                <strong className="mg-account">{user.email}</strong>
+                <span className="mg-tag mg-running">
+                  {user.role === "supervisor" ? "Supervisora" : "Administrador"}
+                </span>
+              </div>
+              <p>
+                La supervisora tiene la decisión final. El gestor de redes solo
+                recibe piezas que ella aprueba.
+              </p>
+            </section>
+          )}
         </div>
         <div className="stack">
           <section className="card stack">
