@@ -65,7 +65,27 @@ export type Trend = {
   created_at: string;
 };
 export type Asset = { url: string; ratio: string; label: string };
+export type Learning = {
+  id: string;
+  brand_id: string;
+  agent_key: AgentKey | "all";
+  channel: Channel | null;
+  learning_type: "do" | "avoid" | "golden_example";
+  title: string;
+  rule_text: string;
+  source_piece_id: string | null;
+  source_event_id: string | null;
+  occurrences: number;
+  confidence: number;
+  is_active: boolean;
+  is_promoted: boolean;
+  times_applied: number;
+  successes: number;
+  created_at: string;
+  updated_at: string;
+};
 export type Piece = {
+  applied_learning_ids?: string[];
   buffer_post_ids?: Partial<Record<Channel, string>>;
   buffer_due_at?: Partial<Record<Channel, string | null>>;
   buffer_selected_channels?: Channel[] | null;
@@ -140,6 +160,9 @@ export type Metric = {
   leads_generated: number;
 };
 export type StudioData = {
+  learnings?: Learning[];
+  learned_events?: string[];
+  pending_learning_events?: string[];
   brands: Brand[];
   agents: Agent[];
   pieces: Piece[];
@@ -159,6 +182,14 @@ export type Connections = {
   publisher: string;
 };
 export type Action =
+  | {
+      type: "learning";
+      op: "toggle" | "pin" | "edit" | "delete";
+      id: string;
+      brand_id: string;
+      expected_updated_at: string;
+      rule_text?: string;
+    }
   | {
       type: "review";
       piece_id: string;
