@@ -1,0 +1,108 @@
+.group {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  min-width: 0;
+  padding: 0 14px 4px;
+  background: var(--bg-soft);
+}
+.group legend {
+  font-family: var(--heading);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  padding-inline: 6px;
+}
+.row,
+.verify,
+.actions,
+.progress {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.row {
+  padding: 10px 0;
+  min-width: 0;
+  cursor: pointer;
+}
+.destination + .destination {
+  border-top: 1px solid var(--border);
+}
+.row input,
+.verify input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  flex-shrink: 0;
+}
+.row small {
+  font-weight: 500;
+}
+.group:disabled .row {
+  cursor: default;
+}
+.connected {
+  color: var(--teal);
+}
+.note {
+  font-size: 13px;
+  border-radius: 12px;
+  background: var(--surface-tint);
+  padding: 12px 14px;
+}
+.note p {
+  color: var(--ink);
+}
+.note p + p {
+  margin-top: 6px;
+}
+.actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.progress {
+  font-size: 13px;
+  color: var(--blue-dark);
+}
+.delivery {
+  display: grid;
+  gap: 8px;
+  margin: 0 14px 14px;
+  overflow-wrap: anywhere;
+}
+.delivery:empty {
+  display: none;
+}
+@media (max-width: 480px) {
+  .actions button {
+    width: 100%;
+  }
+  .actions {
+    flex-direction: column-reverse;
+  }
+}
+
+.destination {
+  padding-bottom: 8px;
+}
+.inspect {
+  display: block;
+  margin-left: 28px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--blue-dark);
+  padding: 2px 0 6px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.mini {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--surface);
+}
+.mini p {
+  padding: 12px;
+  color: var(--ink);
+  font-size: 13px;
+  white-space: pre-line;
+}

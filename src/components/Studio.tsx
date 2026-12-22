@@ -73,12 +73,12 @@ type Payload = { data: StudioData; user: User; connections: Connections };
 function DemoPayload(data: StudioData): Payload {
   return {
     data,
-    user: { role: "supervisor", email: "Supervisora" },
+    user: { role: "supervisor", email: "Director Creativo" },
     connections: {
       gemini: false,
       resend: false,
       cron: false,
-      model: "gemini-2.5-flash",
+      model: "gemini-3.5-flash-lite",
       emailReady: false,
       publisher: "",
       storage: "",
@@ -266,7 +266,9 @@ export default function Studio() {
       <main className="access" aria-busy={busy}>
         <div className="card">
           <Logo />
-          <h1><span className="sr-only">Bravat </span>MKT Studio</h1>
+          <h1>
+            <span className="sr-only">Bravat </span>MKT Studio
+          </h1>
           {login ? (
             <form className="stack" onSubmit={auth}>
               <p>Inicia sesión para entrar al estudio.</p>
@@ -299,7 +301,9 @@ export default function Studio() {
                   <button
                     className="iconbtn"
                     type="button"
-                    aria-label={reveal ? "Ocultar contraseña" : "Mostrar contraseña"}
+                    aria-label={
+                      reveal ? "Ocultar contraseña" : "Mostrar contraseña"
+                    }
                     aria-pressed={reveal}
                     onClick={() => revealPassword(!reveal)}
                   >
@@ -307,12 +311,21 @@ export default function Studio() {
                   </button>
                 </div>
               </div>
-              {error && <p className="red" role="alert">{error}</p>}
+              {error && (
+                <p className="red" role="alert">
+                  {error}
+                </p>
+              )}
               <button className="primary" disabled={busy}>
                 {busy ? (
-                  <>Iniciando sesión <LoaderCircle size={16} className="animate-spin" /></>
+                  <>
+                    Iniciando sesión{" "}
+                    <LoaderCircle size={16} className="animate-spin" />
+                  </>
                 ) : (
-                  <>Entrar <ArrowRight size={16} /></>
+                  <>
+                    Entrar <ArrowRight size={16} />
+                  </>
                 )}
               </button>
               <small className="privateAccess">
@@ -414,7 +427,10 @@ export default function Studio() {
       .toLowerCase()
       .includes(search.trim().toLowerCase()),
   );
-  const name = demo ? "Supervisora" : user.email.split("@")[0];
+  const name =
+    demo || user.role === "supervisor"
+      ? "Director Creativo"
+      : user.email.split("@")[0];
   return (
     <Context.Provider value={state}>
       <div
@@ -430,7 +446,11 @@ export default function Studio() {
         <aside id="studio-menu" aria-label="Navegación de Studio">
           <div className="mobileMenuTitle">
             <strong>MKT Studio</strong>
-            <button className="iconbtn" aria-label="Cerrar menú" onClick={() => show(false)}>
+            <button
+              className="iconbtn"
+              aria-label="Cerrar menú"
+              onClick={() => show(false)}
+            >
               <X />
             </button>
           </div>
@@ -457,17 +477,37 @@ export default function Studio() {
             </nav>
           ))}
           <div className="spacer" />
-          <button className="mobileCommand" onClick={() => { show(false); pop("search"); }}>
+          <button
+            className="mobileCommand"
+            onClick={() => {
+              show(false);
+              pop("search");
+            }}
+          >
             <Search size={18} /> Buscar piezas
           </button>
-          <button className="mobileCommand" onClick={() => { show(false); pop("alerts"); }}>
+          <button
+            className="mobileCommand"
+            onClick={() => {
+              show(false);
+              pop("alerts");
+            }}
+          >
             <Bell size={18} /> Alertas
           </button>
-          <button aria-label="Ayuda y guía rápida" className="sideInfo" onClick={() => pop("help")}>
+          <button
+            aria-label="Ayuda y guía rápida"
+            className="sideInfo"
+            onClick={() => pop("help")}
+          >
             <CircleHelp size={19} />
             <span>Ayuda y guía rápida</span>
           </button>
-          <button className="mode" aria-label={demo ? "Modo demo" : "Acceso privado"} onClick={() => go("ajustes")}>
+          <button
+            className="mode"
+            aria-label={demo ? "Modo demo" : "Acceso privado"}
+            onClick={() => go("ajustes")}
+          >
             {demo ? <FlaskConical size={18} /> : <ShieldCheck size={18} />}
             <span>
               <strong>{demo ? "Modo demo" : "Acceso privado"}</strong>
@@ -505,13 +545,21 @@ export default function Studio() {
             {slim ? <PanelLeftOpen /> : <PanelLeftClose />}
           </button>
           <div className="divider fold" />
-          <button className="brandSwitch" aria-label={"Cambiar de marca, " + brand.name} onClick={() => pop("brand")}>
+          <button
+            className="brandSwitch"
+            aria-label={"Cambiar de marca, " + brand.name}
+            onClick={() => pop("brand")}
+          >
             <Logo small corca={brand.slug === "grupo-corca"} />
             {brand.name}
             <ChevronDown size={15} />
           </button>
           <div className="spacer" />
-          <button className="searchBtn" aria-label="Buscar piezas" onClick={() => pop("search")}>
+          <button
+            className="searchBtn"
+            aria-label="Buscar piezas"
+            onClick={() => pop("search")}
+          >
             <Search size={17} />
             <span>Buscar piezas…</span>
             <kbd>⌘ K</kbd>
@@ -525,7 +573,11 @@ export default function Studio() {
             {scoped.alerts.length > 0 && <i />}
           </button>
           <div className="divider" />
-          <button className="profile" aria-label={"Mi cuenta, " + name} onClick={() => pop("user")}>
+          <button
+            className="profile"
+            aria-label={"Mi cuenta, " + name}
+            onClick={() => pop("user")}
+          >
             <b>{name.slice(0, 1).toUpperCase()}</b>
             <span>{name}</span>
             <ChevronDown size={15} />
@@ -562,7 +614,7 @@ export default function Studio() {
               <strong>{user.email}</strong>
               <p>
                 {user.role === "supervisor"
-                  ? "Supervisora · Puede aprobar, pedir cambios y rechazar piezas."
+                  ? "Director Creativo · Puede aprobar, pedir cambios y rechazar piezas."
                   : "Administrador · Puede gestionar marcas, agentes y producción."}
               </p>
               <button className="btn" onClick={() => go("ajustes")}>
@@ -591,8 +643,8 @@ export default function Studio() {
               </p>
               <p>
                 3. En Aprobaciones revisa el texto y el arte de cada canal. Solo
-                la supervisora puede autorizar la entrega al responsable de
-                redes.
+                el Director Creativo puede autorizar la entrega al responsable
+                de redes.
               </p>
               <p>
                 4. Si algo no está bien, pide cambios y señala quién debe

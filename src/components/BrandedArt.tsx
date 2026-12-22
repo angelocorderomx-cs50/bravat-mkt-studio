@@ -1,12 +1,17 @@
 "use client";
 
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useStudio } from "./ui";
 import { ChevronLeft, ChevronRight, Download, ImageOff } from "lucide-react";
 import type { Brand, Channel, Piece } from "../lib/types";
 import { logoUrl } from "../lib/logos";
-import { slideTexts } from "../lib/slideText";
+import {
+  artHeight,
+  directArt,
+  drawScene,
+  type Scene,
+} from "../lib/artDirection";
 import styles from "./BrandedArt.module.css";
 
 type Props = {
@@ -16,7 +21,7 @@ type Props = {
   source?: string;
   onReady: (ready: boolean) => void;
 };
-type Drawing = CanvasRenderingContext2D;
+
 const width = 1080;
 
 async function loadPicture(url: string) {
@@ -29,144 +34,63 @@ async function loadPicture(url: string) {
   return pic;
 }
 
-function contain(
-  ctx: Drawing,
-  pic: HTMLImageElement,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-) {
-  const scale = Math.min(w / pic.naturalWidth, h / pic.naturalHeight);
-  const dw = pic.naturalWidth * scale;
-  const dh = pic.naturalHeight * scale;
-  ctx.drawImage(pic, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+async function prepare(logo: string) {
+  const [badge] = await Promise.all([
+    loadPicture(logo),
+    document.fonts.load('800 72px "Plus Jakarta Sans"').catch(() => null),
+    ...[500, 600, 700].map((w) =>
+      document.fonts.load(w + " 32px Inter").catch(() => null),
+    ),
+  ]);
+  return badge;
 }
 
-function box(
-  ctx: Drawing,
-  color: string,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  radius: number,
+function compose(
+  canvas: HTMLCanvasElement,
+  scene: Scene,
+  badge: HTMLImageElement,
+  img: HTMLImageElement,
+  mime: "image/png" | "image/jpeg",
 ) {
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.roundRect(x, y, w, h, radius);
-  ctx.fill();
-}
-
-function setType(
-  ctx: Drawing,
-  text: string,
-  x: number,
-  y: number,
-  maxWidth: number,
-  maxHeight: number,
-) {
-  for (let size = 92; size >= 32; size -= 2) {
-    ctx.font = "700 " + size + 'px "Plus Jakarta Sans", Inter, sans-serif';
-    ctx.letterSpacing = -0.03 * size + "px";
-    const rows: string[] = [];
-    let line = "";
-    for (const word of text.split(/\s+/u)) {
-      const next = line ? line + " " + word : word;
-      if (line && ctx.measureText(next).width > maxWidth) {
-        rows.push(line);
-        line = "";
-      }
-      line = line ? line + " " + word : word;
-    }
-    rows.push(line);
-    const leading = size * 1.28;
-    if (
-      rows.length * leading > maxHeight ||
-      rows.some((row) => ctx.measureText(row).width > maxWidth)
-    )
-      continue;
-    ctx.fillStyle = "#17324b";
-    ctx.textBaseline = "middle";
-    const top = y + (maxHeight - rows.length * leading) / 2;
-    rows.forEach((row, i) => ctx.fillText(row, x, top + (i + 0.5) * leading));
-    return;
-  }
-  // No recortar un precio, una condición de la oferta ni ninguna parte del texto.
-  throw new RangeError();
-}
-
-function render(
-  ctx: Drawing,
-  logo: HTMLImageElement,
-  image: HTMLImageElement | undefined,
-  text: string,
-  page: number,
-  count: number,
-) {
-  const height = ctx.canvas.height;
-  const vertical = height === 1920;
-  const top = vertical ? 244 : 64;
-  const bottom = height - (vertical ? 360 : 64);
-  const right = vertical ? 930 : 1016;
-  ctx.imageSmoothingQuality = "high";
-  ctx.fillStyle = "#f6fafe";
-  ctx.fillRect(0, 0, width, height);
-  for (const [x, y] of [
-    [1050, 0],
-    [40, height],
-  ]) {
-    const light = ctx.createRadialGradient(x, y, 0, x, y, 890);
-    light.addColorStop(0, "#c9e2f2");
-    light.addColorStop(1, "rgba(201,226,242,0)");
-    ctx.fillStyle = light;
-    ctx.fillRect(0, 0, width, height);
-  }
-  ctx.fillStyle = "rgba(48,137,186,0.18)";
-  ctx.beginPath();
-  for (let x = 18; x < width; x += 36)
-    for (let y = 18; y < height; y += 36) {
-      ctx.moveTo(x + 2, y);
-      ctx.arc(x, y, 2, 0, Math.PI * 2);
-    }
-  ctx.fill();
-  ctx.shadowBlur = 48;
-  ctx.shadowOffsetY = 12;
-  ctx.shadowColor = "rgba(23,50,75,.1)";
-  box(ctx, "rgba(255,255,255,0.94)", 64, top, right - 64, bottom - top, 52);
-  ctx.shadowColor = "transparent";
-  ctx.strokeStyle = "#ffffff";
-  ctx.lineWidth = 3;
-  ctx.stroke();
-  // Reservar un fondo blanco independiente para el logo, incluso en fotografías.
-  box(ctx, "#ffffff", 96, top + 28, 350, 132, 26);
-  contain(ctx, logo, 116, top + 38, 310, 112);
-  if (count > 1) {
-    ctx.fillStyle = "#2474a1";
-    ctx.font = "600 32px Inter, sans-serif";
-    ctx.textBaseline = "middle";
-    ctx.textAlign = "right";
-    ctx.fillText(
-      String(page + 1).padStart(2, "0") +
-        " / " +
-        String(count).padStart(2, "0"),
-      right - 64,
-      top + 96,
+  const context = canvas.getContext("2d");
+  if (!context) throw Error("No se pudo iniciar la composición.");
+  drawScene(context, img, badge, scene);
+  return new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (blob && blob.type === mime) resolve(blob);
+        else reject(new Error("No se pudo generar la imagen."));
+      },
+      mime,
+      0.92,
     );
-    ctx.textAlign = "left";
+  });
+}
+
+// No publicar una lámina parcial si una captura, foto o el logo no está disponible.
+// Cada canal usa la misma selección, geometría y tipografía que se revisó en pantalla.
+export async function renderSlides(
+  piece: Piece,
+  brand: Brand,
+  channel: Channel,
+  source?: string,
+): Promise<Blob[]> {
+  const logo = logoUrl(brand, piece);
+  const scenes = directArt(piece, brand, source);
+  if (!logo || !scenes.length)
+    throw Error("Falta el logo o el texto de las láminas.");
+  const badge = await prepare(logo);
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = artHeight(piece.format, channel);
+  const images = new Map<string, HTMLImageElement>();
+  const slides: Blob[] = [];
+  for (const scene of scenes) {
+    const photo = images.get(scene.image) ?? (await loadPicture(scene.image));
+    images.set(scene.image, photo);
+    slides.push(await compose(canvas, scene, badge, photo, "image/jpeg"));
   }
-  if (image) {
-    contain(ctx, image, 92, top + 188, right - 120, bottom - top - 228);
-  } else {
-    const line = right - 192;
-    const start = top + 200;
-    box(ctx, "#3089ba", 128, start, 92, 12, 6);
-    setType(ctx, text, 128, start + 48, line, bottom - start - 140);
-    if (count > 1) {
-      box(ctx, "#e6f3fa", 128, bottom - 66, line, 10, 5);
-      box(ctx, "#3089ba", 128, bottom - 66, (line * (page + 1)) / count, 10, 5);
-    }
-  }
+  return slides;
 }
 
 export function BrandedArt(props: Props) {
@@ -194,15 +118,14 @@ function Artwork({
 }: Props & { logo?: string }) {
   const studio = useStudio();
   const [page, setPage] = useState(0);
-  const pages = source ? [piece.title] : slideTexts(piece);
-  const height =
-    piece.format === "reel_video" || channel === "tiktok"
-      ? 1920
-      : channel === "instagram"
-        ? 1350
-        : 1080;
-  const title = pages[page];
+  const pages = useMemo(
+    () => directArt(piece, brand, source),
+    [piece, brand, source],
+  );
+  const scene = pages[page];
+  const title = scene?.text;
   const count = pages.length;
+  const height = artHeight(piece.format, channel);
   const report = useEffectEvent((ready: boolean) => onReady(ready));
   const canvas = useRef<HTMLCanvasElement>(null);
   const [png, setPng] = useState("");
@@ -213,22 +136,20 @@ function Artwork({
     let objectUrl = "";
     report(false);
     async function paint() {
-      if (!logo || !title) return;
-      const [badge, original] = await Promise.all([
-        loadPicture(logo),
-        source ? loadPicture(source) : undefined,
-        document.fonts.load('700 64px "Plus Jakarta Sans"').catch(() => null),
-        document.fonts.load("600 32px Inter").catch(() => null),
+      if (!logo || !scene || !canvas.current) return;
+      const [badge, photo] = await Promise.all([
+        prepare(logo),
+        loadPicture(scene.image),
       ]);
-      if (!current) return;
-      const context = canvas.current?.getContext("2d");
-      if (!context) throw Error();
-      render(context, badge, original, title, page, count);
-      const blob = await new Promise<Blob | null>((resolve) =>
-        context.canvas.toBlob(resolve, "image/png"),
+      if (!current || !canvas.current) return;
+      const blob = await compose(
+        canvas.current,
+        scene,
+        badge,
+        photo,
+        "image/png",
       );
       if (!current) return;
-      if (!blob) throw Error();
       objectUrl = URL.createObjectURL(blob);
       setPng(objectUrl);
       report(true);
@@ -245,7 +166,7 @@ function Artwork({
       current = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [logo, source, page, count, title]);
+  }, [logo, scene]);
 
   if (!logo || !title || error) {
     return (
@@ -288,7 +209,12 @@ function Artwork({
           width={width}
           height={height}
           role="img"
-          aria-label={brand.name + " · " + title}
+          aria-label={
+            brand.name +
+            " · " +
+            title +
+            (scene.kind === "photo" ? " · Imagen ilustrativa" : "")
+          }
           hidden={!png}
         />
         {!png && <span role="status">Preparando imagen con logo…</span>}

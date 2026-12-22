@@ -1,5 +1,6 @@
 "use client";
 
+import { BufferSettings } from "./BufferSettings";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ArrowRight,
@@ -63,18 +64,26 @@ const duration = (run: Run) =>
         maximumFractionDigits: 2,
       }) + " s";
 const perPage = 10;
-const defaultModel = "gemini-2.5-flash";
+const defaultModel = "gemini-3.5-flash-lite";
 const geminiModel = /^gemini-[a-z0-9][a-z0-9.-]{0,125}$/;
 function activeModel(agent: Agent, configured: string) {
   if (agent.key === "smm") return agent.model_name;
-  return agent.model_name !== defaultModel && geminiModel.test(agent.model_name)
+  return agent.model_name !== "gemini-2.5-flash" &&
+    agent.model_name !== defaultModel &&
+    geminiModel.test(agent.model_name)
     ? agent.model_name
     : configured || defaultModel;
 }
 
 function Status({ run }: { run: Run }) {
   return (
-    <span className={"mg-tag mg-" + run.status}>{runState[run.status]}</span>
+    <span className={"mg-tag mg-" + run.status}>
+      {run.status === "failed" &&
+      run.agent_key !== "smm" &&
+      /HTTP 429/.test(run.error_message || "")
+        ? "Límite de Gemini"
+        : runState[run.status]}
+    </span>
   );
 }
 
@@ -82,7 +91,9 @@ function AgentEditor({ agent, close }: { agent: Agent; close: () => void }) {
   const { act, busy, runs, brand, db, connections } = useStudio();
   const [active, setActive] = useState(agent.is_active);
   const [model, setModel] = useState(
-    agent.key !== "smm" && !geminiModel.test(agent.model_name)
+    agent.key !== "smm" &&
+      (agent.model_name === "gemini-2.5-flash" ||
+        !geminiModel.test(agent.model_name))
       ? defaultModel
       : agent.model_name,
   );
@@ -176,8 +187,8 @@ function AgentEditor({ agent, close }: { agent: Agent; close: () => void }) {
         </label>
         {agent.key === "smm" && (
           <p className="notice">
-            Solo se puede programar una pieza con la aprobación vigente de la
-            supervisora.
+            Solo se puede programar una pieza con la aprobación vigente del
+            Director Creativo.
           </p>
         )}
         <div>
@@ -1114,9 +1125,9 @@ function TestEmail() {
         <Mail size={20} />
       </div>
       <p>
-        Al terminar la generación, la supervisora recibe un resumen por marca y
-        un enlace a la bandeja. Solo su cuenta puede cambiar el destino de estos
-        avisos en <strong>Mi cuenta</strong>.
+        Al terminar la generación, el Director Creativo recibe un resumen por
+        marca y un enlace a la bandeja. Solo su cuenta puede cambiar el destino
+        de estos avisos en <strong>Mi cuenta</strong>.
       </p>
       <small>
         El correo de prueba siempre se envía a <code>REVIEWER_EMAIL</code>. No
@@ -1158,6 +1169,43 @@ function TestEmail() {
   );
 }
 
+function VerifyGemini() {
+  const [pending, setPending] = useState(false);
+  const [result, setResult] = useState<{ message: string; ok: boolean } | null>(
+    null,
+  );
+  async function verify() {
+    if (pending) return;
+    setPending(true);
+    try {
+      const r = await fetch("/api/studio?check=gemini", { method: "POST" });
+      const b = await r.json();
+      setResult({
+        message: b.message || b.error || "Sin respuesta de Google.",
+        ok: r.ok,
+      });
+    } catch {
+      setResult({
+        message: "No se pudo comprobar la conexión. Vuelve a intentarlo.",
+        ok: false,
+      });
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <div className="stack">
+      <button type="button" className="btn" disabled={pending} onClick={verify}>
+        {pending ? "Consultando Google…" : "Verificar modelos de Gemini"}
+      </button>
+      {result && (
+        <p className={result.ok ? "notice" : "notice red"} role="status">
+          {result.message}
+        </p>
+      )}
+    </div>
+  );
+}
 export function Settings() {
   const { connections, demo, reset, user, refresh } = useStudio();
   const [confirm, ask] = useState(false);
@@ -1203,6 +1251,7 @@ export function Settings() {
           </button>
         )}
       </Heading>
+      <BufferSettings />
       <div className="mg-settings">
         <div className="stack">
           <section className="card stack mg-automation">
@@ -1211,9 +1260,8 @@ export function Settings() {
               <Clock3 size={20} />
             </div>
             <p>
-              Gemini prepara una pieza por marca y la deja en la bandeja de
-              aprobación. También puedes iniciar el proceso para ambas marcas
-              aquí.
+              Gemini prepara una pieza de Bravat y la deja en la bandeja de
+              aprobación. La generación diaria de Grupo Corca está en pausa.
             </p>
             <div className="mg-schedule">
               <strong>15:00 UTC</strong>
@@ -1240,11 +1288,14 @@ export function Settings() {
               <div className="mg-line">
                 <strong className="mg-account">{user.email}</strong>
                 <span className="mg-tag mg-running">
-                  {user.role === "supervisor" ? "Supervisora" : "Administrador"}
+                  {user.role === "supervisor"
+                    ? "Director Creativo"
+                    : "Administrador"}
                 </span>
               </div>
               <p>
-                Solo la supervisora puede aprobar contenido para su publicación.
+                Solo el Director Creativo puede aprobar contenido para su
+                publicación.
               </p>
             </section>
           )}
@@ -1277,6 +1328,7 @@ export function Settings() {
                 </span>
               </div>
             ))}
+            {!demo && connections.gemini && <VerifyGemini />}
             {demo ? (
               <p className="notice">
                 Las tareas de demostración se guardan en este navegador.
