@@ -41,6 +41,7 @@ export type BufferPostInput = {
   channel: Channel;
   text: string;
   scheduledFor: string | null;
+  publishNow?: boolean;
   images: string[];
   video?: string;
 };
@@ -319,12 +320,13 @@ const failure = z.object({ __typename: z.string(), message: z.string() });
 
 export async function createBufferPost(
   input: BufferPostInput,
-): Promise<{ id: string; dueAt: string | null }> {
+): Promise<{ id: string; dueAt: string | null; status: string }> {
   validateContent(input);
   const { channelId, channel, text, scheduledFor, images, video } = input;
   if (
     scheduledFor !== null &&
-    (!z.iso.datetime({ offset: true }).safeParse(scheduledFor).success ||
+    (input.publishNow ||
+      !z.iso.datetime({ offset: true }).safeParse(scheduledFor).success ||
       Date.parse(scheduledFor) <= Date.now())
   ) {
     throw new ApiError(422, "Elige una fecha futura para la publicación.");
@@ -360,12 +362,14 @@ export async function createBufferPost(
         channelId,
         text,
         schedulingType: "automatic",
-        ...(scheduledFor === null
-          ? { mode: "addToQueue" }
-          : {
-              mode: "customScheduled",
-              dueAt: new Date(scheduledFor).toISOString(),
-            }),
+        ...(input.publishNow
+          ? { mode: "shareNow" }
+          : scheduledFor === null
+            ? { mode: "addToQueue" }
+            : {
+                mode: "customScheduled",
+                dueAt: new Date(scheduledFor).toISOString(),
+              }),
         assets,
         metadata: metadata(channel, video !== undefined),
         aiAssisted: true,
@@ -378,5 +382,34 @@ export async function createBufferPost(
   const { id: postId, dueAt, status } = response.post;
   if (!["scheduled", "sending", "sent"].includes(status))
     throw providerError(0, true);
-  return { id: postId, dueAt };
+  return { id: postId, dueAt, status };
+}
+
+// Consulta de estado exclusivamente de lectura. Las claves provienen de las respuestas
+// de createPost persistidas por Studio y se codifican como literales de texto GraphQL.
+export async function bufferPostStates(ids: string[]) {
+  const unique = [...new Set(ids)].filter((k) =>
+    /^[A-Za-z0-9_.:-]{1,160}$/.test(k),
+  );
+  if (!unique.length) return new Map<string, string>();
+  const states = new Map<string, string>();
+  for (let start = 0; start < unique.length; start += 24) {
+    const batch = unique.slice(start, start + 24);
+    const fields = batch
+      .map(
+        (k, n) =>
+          "p" + n + ":post(input:{id:" + JSON.stringify(k) + "}){id status}",
+      )
+      .join("\n");
+    const results = await graphql(
+      "query StudioPostStates {" + fields + "}",
+      {},
+      z.record(z.string(), z.object({ id, status: z.string() }).nullable()),
+    );
+    batch.forEach((key, index) => {
+      const p = results["p" + index];
+      if (p?.id === key) states.set(key, p.status);
+    });
+  }
+  return states;
 }

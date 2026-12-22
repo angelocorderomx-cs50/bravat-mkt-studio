@@ -199,6 +199,8 @@ export type Action =
       expected_updated_at: string;
       video_logo_confirmed?: boolean;
       program?: boolean;
+      publish_now?: boolean;
+      already_approved?: boolean;
       channels?: Channel[];
       scheduled_for?: string | null;
       buffer_assets?: Partial<Record<Channel, string[]>>;
