@@ -1,3 +1,4 @@
+import { brandIssues } from "../lib/brandRules";
 import { useState } from "react";
 import {
   Check,
@@ -347,14 +348,7 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
         "Revisa si el agente está activo y si la conexión está disponible.",
       );
   }
-  const warning = brand.banned_words.filter((w) =>
-    Object.values(p.copy_by_channel || {}).some((text) =>
-      text
-        .toLowerCase()
-        .replaceAll("bravat agencia total", "")
-        .includes(w.toLowerCase()),
-    ),
-  );
+  const warning = brandIssues(brand, p);
   return (
     <Modal wide title={p.title} close={close}>
       <div className="reviewGrid">
@@ -408,14 +402,15 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
           </div>
           {warning.length > 0 && (
             <div className="notice red">
-              Revisa estas expresiones restringidas en los textos de los canales
-              {" · " + warning.join(", ")}
+              <strong>Revisa la guía de {brand.name} antes de aprobar.</strong>
+              {warning.map((issue) => (
+                <p key={issue}>{issue}</p>
+              ))}
             </div>
           )}
           {n8nTest && (
             <div className="notice">
-              Pieza de prueba. La aprobación y la publicación están
-              bloqueadas.
+              Pieza de prueba. La aprobación y la publicación están bloqueadas.
               {pending && " Rechaza la pieza para terminar el ensayo."}
             </div>
           )}
@@ -430,13 +425,14 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
                 {!n8nTest && (
                   <button
                     className="primary approve"
+                    disabled={warning.length > 0}
                     onClick={() => {
                       problem("");
                       decide("approved");
                     }}
                   >
                     <CircleCheckBig size={19} />
-                    Aprobar y pasar al SMM
+                    Aprobar pieza
                   </button>
                 )}
                 <div className="flex gap-2">
@@ -470,7 +466,8 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
               </div>
             )
           ) : (
-            owner && !(n8nTest && owner === "smm") && (
+            owner &&
+            !(n8nTest && owner === "smm") && (
               <div className="stack decisions">
                 <h3>
                   {assigned?.name}
@@ -491,7 +488,10 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
                 ) : running ? (
                   <p>Ejecución en curso.</p>
                 ) : !demo && owner === "smm" ? (
-                  <p>La publicación automática está desactivada. La aprobación queda en el historial.</p>
+                  <p>
+                    La publicación automática está desactivada. La aprobación
+                    queda en el historial.
+                  </p>
                 ) : !demo && !connections.gemini ? (
                   <p>Configura la clave de Gemini para ejecutar la tarea.</p>
                 ) : (
@@ -640,7 +640,11 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
                   onChange={(e) => assign(e.target.value as AgentKey)}
                 >
                   {db.agents
-                    .filter((a) => demo ? validAgent(a.key, p.format) : !["researcher","smm"].includes(a.key))
+                    .filter((a) =>
+                      demo
+                        ? validAgent(a.key, p.format)
+                        : !["researcher", "smm"].includes(a.key),
+                    )
                     .map((a) => (
                       <option value={a.key} key={a.key} disabled={!a.is_active}>
                         {a.name}
@@ -680,7 +684,9 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
                 Cancelar
               </button>
               <button
-                disabled={busy}
+                disabled={
+                  busy || (decision === "approved" && warning.length > 0)
+                }
                 className={decision === "rejected" ? "danger" : "primary"}
                 onClick={review}
               >

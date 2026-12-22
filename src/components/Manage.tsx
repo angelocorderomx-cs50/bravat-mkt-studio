@@ -31,6 +31,8 @@ import { dateLabel, dollars, rate, roles } from "../lib/studio";
 import type { Agent, AgentKey, Run } from "../lib/types";
 import { Empty, Heading, Modal, useStudio } from "./ui";
 import { Account } from "./Account";
+import { editorialDay } from "../lib/editorial";
+import { day } from "../lib/studio";
 import { GenerateToday } from "./GenerateToday";
 import "./manage.css";
 
@@ -77,7 +79,9 @@ function AgentEditor({ agent, close }: { agent: Agent; close: () => void }) {
   const { act, busy, runs, brand, db, connections } = useStudio();
   const [active, setActive] = useState(agent.is_active);
   const [model, setModel] = useState(
-    agent.key !== "smm" && !geminiModel.test(agent.model_name) ? defaultModel : agent.model_name,
+    agent.key !== "smm" && !geminiModel.test(agent.model_name)
+      ? defaultModel
+      : agent.model_name,
   );
   const [prompt, setPrompt] = useState(agent.system_prompt);
   const [error, setError] = useState("");
@@ -85,7 +89,9 @@ function AgentEditor({ agent, close }: { agent: Agent; close: () => void }) {
   async function save(e: FormEvent) {
     e.preventDefault();
     if (agent.key !== "smm" && !geminiModel.test(model.trim())) {
-      setError("Usa un identificador de Gemini que empiece con gemini- y esté en minúsculas.");
+      setError(
+        "Usa un identificador de Gemini que empiece con gemini- y esté en minúsculas.",
+      );
       return;
     }
     const current = db.agents.find((a) => a.key === agent.key);
@@ -135,7 +141,9 @@ function AgentEditor({ agent, close }: { agent: Agent; close: () => void }) {
           </button>
         </div>
         <label>
-          {agent.key === "smm" ? "Herramienta de publicación" : "Modelo de Gemini"}
+          {agent.key === "smm"
+            ? "Herramienta de publicación"
+            : "Modelo de Gemini"}
           <input
             value={model}
             required
@@ -146,8 +154,9 @@ function AgentEditor({ agent, close }: { agent: Agent; close: () => void }) {
           />
           {agent.key !== "smm" && (
             <small className="mg-model">
-              Usa {defaultModel} para seguir el modelo de Vercel
-              {" "}({connections.model || defaultModel}) o escribe otro identificador que empiece con gemini-.
+              Usa {defaultModel} para seguir el modelo de Vercel (
+              {connections.model || defaultModel}) o escribe otro identificador
+              que empiece con gemini-.
             </small>
           )}
         </label>
@@ -309,7 +318,9 @@ export function Agents() {
               </div>
               <div>
                 <h3>{a.name}</h3>
-                <small className="mg-model">{activeModel(a, connections.model)}</small>
+                <small className="mg-model">
+                  {activeModel(a, connections.model)}
+                </small>
               </div>
               <p>{a.role_description}</p>
               <dl className="mg-stats">
@@ -363,7 +374,8 @@ export function Agents() {
           <ChartNoAxesCombined size={26} />
           <h3>Costo estimado acumulado</h3>
           <div>
-            <strong>{dollars(cost, cost > 0 && cost < 0.01 ? 4 : 2)}</strong> USD<p>≈ {peso(cost)} MXN</p>
+            <strong>{dollars(cost, cost > 0 && cost < 0.01 ? 4 : 2)}</strong>{" "}
+            USD<p>≈ {peso(cost)} MXN</p>
           </div>
           <small>
             Tipo de cambio de referencia de {rate.toLocaleString("es-MX")} MXN
@@ -561,6 +573,7 @@ export function BrandPage() {
   const { brand, act, busy, notify } = useStudio();
   const [initial, setInitial] = useState(brand);
   const [md, setMd] = useState(brand.brand_md);
+  const focus = editorialDay(brand, day());
   const [palette, setPalette] = useState(brand.palette);
   const [words, setWords] = useState(brand.banned_words);
   const [ctas, setCtas] = useState(brand.approved_ctas);
@@ -650,6 +663,23 @@ export function BrandPage() {
           Guardar cambios
         </button>
       </Heading>
+      {focus && (
+        <section className="card stack" style={{ marginBottom: 18 }}>
+          <div className="mg-line">
+            <h2>Enfoque de hoy · {focus.name}</h2>
+            <span className="mg-tag mg-succeeded">
+              {brand.approved_ctas.length} llamados a la acción
+            </span>
+          </div>
+          <p>{focus.advice}</p>
+          {brand.slug === "grupo-corca" && !focus.noListing && (
+            <small>
+              Sin ficha oficial, el estudio evita publicar precios, direcciones
+              o características de propiedades.
+            </small>
+          )}
+        </section>
+      )}
       <div className="mg-guide">
         <section className="card stack">
           <div className="mg-line">
@@ -842,14 +872,18 @@ export function BrandPage() {
 function TestEmail() {
   const { busy, demo, connections, refresh } = useStudio();
   const [sending, setSending] = useState(false);
-  const [result, setResult] = useState<{ text: string; error: boolean } | null>(null);
+  const [result, setResult] = useState<{ text: string; error: boolean } | null>(
+    null,
+  );
 
   async function send() {
     if (busy || demo || sending) return;
     setSending(true);
     setResult(null);
     try {
-      const response = await fetch("/api/actions/test-email", { method: "POST" });
+      const response = await fetch("/api/actions/test-email", {
+        method: "POST",
+      });
       const data = await response.json();
       if (response.status === 401) refresh();
       setResult({
@@ -857,7 +891,10 @@ function TestEmail() {
         error: !response.ok || data.status === "failed",
       });
     } catch {
-      setResult({ text: "No se pudo confirmar el envío. Revisa tu conexión.", error: true });
+      setResult({
+        text: "No se pudo confirmar el envío. Revisa tu conexión.",
+        error: true,
+      });
     } finally {
       setSending(false);
     }
@@ -870,29 +907,45 @@ function TestEmail() {
         <Mail size={20} />
       </div>
       <p>
-        Al terminar la generación, la supervisora recibe un resumen por marca
-        y un enlace a la bandeja. Solo su cuenta puede cambiar el destino de
-        estos avisos en <strong>Mi cuenta</strong>.
+        Al terminar la generación, la supervisora recibe un resumen por marca y
+        un enlace a la bandeja. Solo su cuenta puede cambiar el destino de estos
+        avisos en <strong>Mi cuenta</strong>.
       </p>
       <small>
-        El correo de prueba siempre se envía a <code>REVIEWER_EMAIL</code>.
-        No cambia piezas ni registra aprobaciones.
+        El correo de prueba siempre se envía a <code>REVIEWER_EMAIL</code>. No
+        cambia piezas ni registra aprobaciones.
       </small>
-      <button className="btn" type="button" aria-busy={sending}
-        disabled={busy || sending || demo} onClick={send}>
-        {sending ? <LoaderCircle size={16} className="animate-spin" /> : <Send size={16} />}
+      <button
+        className="btn"
+        type="button"
+        aria-busy={sending}
+        disabled={busy || sending || demo}
+        onClick={send}
+      >
+        {sending ? (
+          <LoaderCircle size={16} className="animate-spin" />
+        ) : (
+          <Send size={16} />
+        )}
         {sending ? "Enviando prueba…" : "Enviar correo de prueba"}
       </button>
       {result ? (
-        <p className={result.error ? "notice red" : "notice"} role={result.error ? "alert" : "status"}>
+        <p
+          className={result.error ? "notice red" : "notice"}
+          role={result.error ? "alert" : "status"}
+        >
           {result.text}
         </p>
       ) : demo ? (
         <small>La simulación no envía correos.</small>
       ) : !connections.resend ? (
-        <small>Configura RESEND_API_KEY en Vercel para activar los envíos.</small>
+        <small>
+          Configura RESEND_API_KEY en Vercel para activar los envíos.
+        </small>
       ) : !connections.emailReady ? (
-        <small>Revisa EMAIL_FROM, REVIEWER_EMAIL y NEXT_PUBLIC_APP_URL en Vercel.</small>
+        <small>
+          Revisa EMAIL_FROM, REVIEWER_EMAIL y NEXT_PUBLIC_APP_URL en Vercel.
+        </small>
       ) : null}
     </section>
   );
@@ -952,15 +1005,22 @@ export function Settings() {
             </div>
             <p>
               Gemini prepara una pieza por marca y la deja en la bandeja de
-              aprobación. También puedes iniciar el proceso para ambas marcas aquí.
+              aprobación. También puedes iniciar el proceso para ambas marcas
+              aquí.
             </p>
             <div className="mg-schedule">
               <strong>15:00 UTC</strong>
-              <span>En Tijuana, a las 7:00 a. m. en invierno y a las 8:00 a. m. en verano.</span>
+              <span>
+                En Tijuana, a las 7:00 a. m. en invierno y a las 8:00 a. m. en
+                verano.
+              </span>
             </div>
             <GenerateToday />
             {!demo && !connections.cron && (
-              <small>Agrega CRON_SECRET en Vercel para habilitar la ejecución automática.</small>
+              <small>
+                Agrega CRON_SECRET en Vercel para habilitar la ejecución
+                automática.
+              </small>
             )}
           </section>
           <TestEmail />
@@ -976,7 +1036,9 @@ export function Settings() {
                   {user.role === "supervisor" ? "Supervisora" : "Administrador"}
                 </span>
               </div>
-              <p>Solo la supervisora puede aprobar contenido para su publicación.</p>
+              <p>
+                Solo la supervisora puede aprobar contenido para su publicación.
+              </p>
             </section>
           )}
         </div>
@@ -984,7 +1046,9 @@ export function Settings() {
           <section className="card stack">
             <div className="mg-line">
               <h2>Conexiones</h2>
-              <span className={"mg-tag " + (demo ? "mg-paused" : "mg-succeeded")}>
+              <span
+                className={"mg-tag " + (demo ? "mg-paused" : "mg-succeeded")}
+              >
                 {demo ? "Demostración" : "Entorno privado"}
               </span>
             </div>
@@ -997,17 +1061,23 @@ export function Settings() {
                   <h3>{name}</h3>
                   <small>{text}</small>
                 </div>
-                <span className={"mg-tag " + (value && !demo ? "mg-succeeded" : "mg-paused")}>
+                <span
+                  className={
+                    "mg-tag " + (value && !demo ? "mg-succeeded" : "mg-paused")
+                  }
+                >
                   {demo ? "Simulado" : value || pending || "Sin configurar"}
                 </span>
               </div>
             ))}
             {demo ? (
-              <p className="notice">Las tareas de demostración se guardan en este navegador.</p>
+              <p className="notice">
+                Las tareas de demostración se guardan en este navegador.
+              </p>
             ) : (
               <small>
-                La configuración indica si están guardadas las llaves.
-                Genera una pieza o envía una prueba para confirmar el acceso.
+                La configuración indica si están guardadas las llaves. Genera
+                una pieza o envía una prueba para confirmar el acceso.
               </small>
             )}
           </section>
