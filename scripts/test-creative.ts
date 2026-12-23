@@ -135,7 +135,8 @@ async function test() {
     requests: string[] = [];
   const { brands, agents } = makeSeed();
   const key = randomUUID();
-  let noSources = false;
+  let noSources = false,
+    withHeadlines = false;
   try {
     Object.assign(process.env, {
       NEXT_PUBLIC_SUPABASE_URL: "https://studio.invalid",
@@ -168,7 +169,7 @@ async function test() {
         requests.push(url.href);
         return Response.json({
           articles: [
-            { url: news },
+            { url: news, title: withHeadlines ? "Ballet and theater" : "" },
             { url: "http://localhost/" },
             { url: news },
           ],
@@ -177,6 +178,11 @@ async function test() {
       assert.equal(url.hostname, "generativelanguage.googleapis.com");
       assert.equal(new Headers(init?.headers).get("x-goog-api-key"), key);
       const reading = !!body.tools;
+      if (!reading)
+        assert.deepEqual(body.generationConfig.responseJsonSchema.required, [
+          "queries",
+          "urls",
+        ]);
       requests.push(JSON.stringify(body));
       return Response.json({
         candidates: [
@@ -238,6 +244,10 @@ async function test() {
     assert.deepEqual(retained.sources, output.sources);
     assert.equal(retained.missedAt, failed.searchedAt);
     assert.equal(logs.at(-1)?.status, "failed");
+    withHeadlines = true;
+    const headlines = await webResearch(options);
+    assert.ok(headlines.findings.startsWith("Solo titulares"));
+    assert.deepEqual(headlines.sources, [news]);
     assert.ok(!JSON.stringify(logs).includes(key));
     console.log(
       "Exploración sin sector, referencias entre disciplinas, recuperación confirmada, composición y privacidad verificadas.",
