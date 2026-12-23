@@ -36,6 +36,7 @@ import {
   rate,
 } from "../lib/studio";
 import { issuesFor, scheduledToday } from "../lib/notifications";
+import { ReferencesButton } from "./VisualReferences";
 import { GenerateToday } from "./GenerateToday";
 import { Dropdown } from "./Dropdown";
 import styles from "./Dashboard.module.css";
@@ -191,6 +192,7 @@ export function Dashboard() {
   return (
     <>
       <Heading title="Resumen ejecutivo" sub={dateLabel(today, true)}>
+        <ReferencesButton />
         {brand.slug === "bravat" && !demo && connections.gemini && (
           <GenerateToday />
         )}

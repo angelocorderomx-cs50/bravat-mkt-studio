@@ -1,3 +1,5 @@
+import { ResearchSources } from "./ResearchSources";
+import { ReferencesButton, VisualReferences } from "./VisualReferences";
 import { BrandedArt } from "./BrandedArt";
 import { DeliveryStatus, ScheduleOptions } from "./ScheduleOptions";
 import { postText } from "../lib/postText";
@@ -28,6 +30,7 @@ import {
   CalendarCheck,
   ChevronRight,
   Image as Picture,
+  ImagePlus,
   ShieldCheck,
   RefreshCw,
 } from "lucide-react";
@@ -57,6 +60,14 @@ import {
   validAgent,
 } from "../lib/studio";
 import type { AgentKey, Channel, Piece, Status } from "../lib/types";
+
+const internalBriefFields = new Set([
+  "Variación visual",
+  "Diseños previos",
+  "Plano visual",
+  "Fuentes consultadas",
+  "Consulta en línea",
+]);
 
 const filters = [
   "pending_approval",
@@ -196,6 +207,7 @@ export function InboxPage() {
             })),
           ]}
         />
+        <ReferencesButton />
       </Heading>
       <StatusTabs status={status} filter={filter} counts={counts} id={panel} />
       <section
@@ -393,6 +405,9 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
   const eligibleAgents = db.agents.filter((a) =>
     demo ? validAgent(a.key, p.format) : !["researcher", "smm"].includes(a.key),
   );
+  const designAvailable = eligibleAgents.some(
+    (a) => a.key === "designer" && a.is_active,
+  );
   const [agent, assign] = useState<AgentKey>(
       () =>
         eligibleAgents.find((a) => a.is_active && a.key === "copy")?.key ??
@@ -443,6 +458,11 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
     (j) => j.status === "running" && j.output_stage !== "learning",
   );
   const message = (s: string) => problem(s);
+  function redesign() {
+    problem("");
+    assign("designer");
+    decide("changes_requested");
+  }
   async function review() {
     if (!decision || !pending || !canReview || p.is_sample || busy) return;
     if (
@@ -504,6 +524,12 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
         "Revisa si el agente está activo y si la conexión está disponible.",
       );
   }
+  const brief = Object.entries(p.brief ?? {}).filter(
+    ([key, value]) =>
+      !internalBriefFields.has(key) &&
+      typeof value === "string" &&
+      value.trim(),
+  );
   const warning = brandIssues(brand, p);
   if (!logoUrl(brand, p))
     warning.push(
@@ -627,6 +653,22 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
               )}
             </div>
           </div>
+          {pending &&
+            canReview &&
+            designAvailable &&
+            !n8nTest &&
+            !p.is_sample && (
+              <button
+                type="button"
+                className={"btn " + styles.redesign}
+                onClick={redesign}
+                disabled={busy || running}
+                aria-haspopup="dialog"
+              >
+                <ImagePlus size={17} aria-hidden />
+                Rediseñar con referencias
+              </button>
+            )}
           {!!applied.length && (
             <details className={styles.applied}>
               <summary>
@@ -856,6 +898,7 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
               )}
             </details>
           )}
+          <ResearchSources piece={p} />
           <details open={p.format === "reel_video"}>
             <summary>
               Guion <ChevronDown size={16} aria-hidden />
@@ -864,12 +907,12 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
               {p.script || "Guion pendiente."}
             </p>
           </details>
-          {Object.keys(p.brief || {}).length > 0 && (
+          {brief.length > 0 && (
             <details>
               <summary>
                 Brief <ChevronDown size={16} aria-hidden />
               </summary>
-              {Object.entries(p.brief).map(([k, v]) => (
+              {brief.map(([k, v]) => (
                 <p key={k}>
                   <strong>{k}</strong> · {v}
                 </p>
@@ -1041,6 +1084,17 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
               ) : (
                 <p>La pieza se archivará con tu motivo.</p>
               )}
+              {decision === "changes_requested" && (
+                <VisualReferences
+                  mode="correction"
+                  onReferenceNote={(note) => {
+                    if (!comment.trim()) {
+                      write(note);
+                      problem("");
+                    }
+                  }}
+                />
+              )}
               {decision === "approved" && !artReady && (
                 <p role="status">
                   Verifica la vista previa y el logo antes de continuar.
@@ -1066,7 +1120,12 @@ export function PieceModal({ p, close }: { p: Piece; close: () => void }) {
                     ? "Motivo del rechazo"
                     : "Indica qué debe cambiar"}
                 <textarea
-                  rows={4}
+                  rows={decision === "changes_requested" ? 3 : 4}
+                  placeholder={
+                    decision === "changes_requested" && agent === "designer"
+                      ? "Prueba una portada con una foto a toda página y un título corto."
+                      : undefined
+                  }
                   value={comment}
                   maxLength={5000}
                   required={decision !== "approved"}

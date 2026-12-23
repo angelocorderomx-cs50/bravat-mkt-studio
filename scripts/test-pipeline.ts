@@ -13,6 +13,7 @@ const script =
 const steps = ["researcher", "director", "creator", "copy"];
 const channels = ["gbp", "facebook", "instagram", "tiktok"];
 const credentials = {
+  STUDIO_ONLINE_RESEARCH: "false",
   NEXT_PUBLIC_DEMO_MODE: "false",
   DEMO_MODE: "false",
   NEXT_PUBLIC_SUPABASE_URL: "https://db.invalid",
@@ -141,6 +142,9 @@ async function test() {
         if ("copy_by_channel" in fields)
           assert.equal(context.pieza.guion, script);
         assert.ok(fields.revision);
+        assert.ok(context.creative.direction);
+        if (correction?.status === "changes_requested" && fields.visual)
+          assert.ok(!context.creative.compositions.includes("Contraste"));
         assert.deepEqual(
           context.tendencias_internas.map((t: { title: string }) => t.title),
           ["Seguimiento"],
@@ -227,6 +231,11 @@ async function test() {
         }
         if (endpoint === "brands" && correction)
           return Response.json(brands[0]);
+        if (
+          endpoint === "content_pieces" &&
+          url.searchParams.get("select")?.includes("hooks_ab")
+        )
+          return Response.json([]);
         if (endpoint === "content_pieces" && correction)
           return Response.json(correction);
         if (endpoint === "brands") {
@@ -548,6 +557,10 @@ async function test() {
       assert.equal(requests, before + 1);
       assert.equal([...runs.values()].at(-1)?.agent_key, key);
       assert.equal(correction.status, "pending_approval");
+      if (key === "designer" || key === "director") {
+        assert.notEqual(correction.brief?.["Composición"], "Contraste");
+        assert.ok(correction.brief?.["Variación visual"]);
+      }
       await assert.rejects(
         runSelected(db, user, brands[0].id, key, id),
         /etapa/,

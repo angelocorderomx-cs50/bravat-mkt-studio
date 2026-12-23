@@ -1,3 +1,5 @@
+import { chooseBrief } from "./creative";
+import { brandIssues } from "./brandRules";
 import { learningContext, learningPatch, demoMemory } from "./learning";
 import type { Action, StudioData, AgentKey, Status, User } from "./types";
 import { validAgent, channels, day, roles } from "./studio";
@@ -13,7 +15,26 @@ export function simulate(
   const d = structuredClone(source),
     now = new Date().toISOString();
   d.learnings ??= d.brands.flatMap(demoMemory);
-  if (a.type === "learning") {
+  if (a.type === "design") {
+    const p =
+      d.pieces.find((x) => x.id === a.piece_id && x.brand_id === a.brand_id) ??
+      fail("Pieza desconocida.");
+    const b =
+      d.brands.find((x) => x.id === a.brand_id && x.active) ??
+      fail("Marca inactiva.");
+    if (
+      p.status !== "pending_approval" ||
+      p.updated_at !== a.expected_updated_at ||
+      p.is_sample
+    )
+      fail("La pieza cambió.");
+    const patch = chooseBrief(p, a.composition, a.variation, a.headline);
+    const issues = brandIssues(b, { brief: patch });
+    if (issues.length) fail(issues.join(" "));
+    p.brief = { ...p.brief, ...patch };
+    p.revision_count++;
+    p.updated_at = now;
+  } else if (a.type === "learning") {
     const row =
       d.learnings.find((r) => r.id === a.id) ??
       fail("No encontramos la regla.");

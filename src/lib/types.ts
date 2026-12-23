@@ -183,6 +183,15 @@ export type Connections = {
 };
 export type Action =
   | {
+      type: "design";
+      piece_id: string;
+      brand_id: string;
+      expected_updated_at: string;
+      composition: import("./artDirection").Composition;
+      variation: string;
+      headline: string;
+    }
+  | {
       type: "learning";
       op: "toggle" | "pin" | "edit" | "delete";
       id: string;

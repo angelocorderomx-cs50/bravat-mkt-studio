@@ -1,3 +1,4 @@
+import { chooseBrief } from "../creative";
 import { editMemory } from "./memory";
 import { checkProgram, scheduleApproved } from "./bufferStudio";
 import { logoReference } from "../logos";
@@ -46,6 +47,52 @@ export async function mutate(
   if (action.type === "review" && role !== "supervisor" && role !== "admin")
     throw new ApiError(403, "Se requiere el perfil de Admin o Director.");
   const db = serviceDatabase();
+  if (action.type === "design") {
+    if (role !== "admin" && role !== "supervisor")
+      throw new ApiError(403, "Acceso restringido.");
+    const [original, config] = await Promise.all([
+      db
+        .from("content_pieces")
+        .select("brief,status")
+        .eq("id", action.piece_id)
+        .eq("brand_id", action.brand_id)
+        .eq("status", "pending_approval")
+        .eq("updated_at", action.expected_updated_at)
+        .eq("is_sample", false)
+        .maybeSingle(),
+      db
+        .from("brands")
+        .select("*")
+        .eq("id", action.brand_id)
+        .eq("active", true)
+        .maybeSingle(),
+    ]);
+    if (!original.data || !config.data || config.error || original.error)
+      throw new ApiError(409, "Actualiza la pieza para elegir un diseño.");
+    const patch = chooseBrief(
+      original.data,
+      action.composition,
+      action.variation,
+      action.headline,
+    );
+    const issues = brandIssues(config.data as Brand, { brief: patch });
+    if (issues.length) throw new ApiError(400, issues.join(" "));
+    const { data, error } = await db.rpc("studio_choose_design", {
+      p_user_id: userId,
+      p_brand_id: action.brand_id,
+      p_piece_id: action.piece_id,
+      p_version: action.expected_updated_at,
+      p_patch: patch,
+    });
+    if (error || data !== true)
+      throw new ApiError(
+        409,
+        error?.code === "P0001"
+          ? error.message
+          : "La pieza cambió. Actualiza y vuelve a elegir.",
+      );
+    return { ok: true };
+  }
   if (action.type === "learning") {
     if (role !== "admin" && role !== "supervisor")
       throw new ApiError(403, "Acceso restringido.");

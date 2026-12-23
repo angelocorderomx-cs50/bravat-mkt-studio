@@ -539,3 +539,15 @@
   font-weight: 550;
   margin-top: 6px;
 }
+
+.redesign:global(.btn) {
+  color: var(--blue-dark);
+  background: var(--bg-soft);
+  border-color: var(--blue-border);
+}
+@media (max-width: 660px) {
+  :global(.heading) > div:has(> .channelFilter),
+  .channelFilter + button {
+    width: 100%;
+  }
+}

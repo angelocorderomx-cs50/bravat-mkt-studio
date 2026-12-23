@@ -50,6 +50,7 @@ async function verify() {
   await db.exec(readFileSync("supabase/migrations/006_learning_loop.sql","utf8"));
   await db.exec(readFileSync("supabase/migrations/007_studio_invitations.sql","utf8"));
   await db.exec(readFileSync("supabase/migrations/008_visual_references.sql","utf8"));
+  await db.exec(readFileSync("supabase/migrations/009_creative_studio.sql","utf8"));
   await db.exec(seed.replace("incluir_ejemplos boolean := true", "incluir_ejemplos boolean := false"));
   assert.equal(await first("select count(*)::int from content_pieces"), 0);
   assert.equal(await first("select count(*)::int from brands"), 2);
@@ -71,6 +72,8 @@ async function verify() {
   await db.exec(readFileSync("scripts/test-buffer-sql.sql","utf8"));
   await db.exec(readFileSync("scripts/test-learning.sql","utf8"));
   await db.exec(readFileSync("scripts/test-invitations.sql","utf8"));
+  await db.exec(readFileSync("scripts/test-creative.sql","utf8"));
+  console.log("✓ Referencias web y de Behance, selección de diseño por Admin y Director con control de versión.");
   assert.equal(await first("select public from storage.buckets where id='studio-art'"),false);
   await db.exec("set role anon");
   await fails(first("select count(*) from brands"), /permission denied/);

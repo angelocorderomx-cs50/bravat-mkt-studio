@@ -66,6 +66,11 @@ export function visualBrief(
 ) {
   return {
     Composición: plan.composicion,
+    ...(plan.titular ? { "Titular visual": plan.titular } : {}),
+    "Plano visual":
+      plan.composicion === "Libre" && plan.plano
+        ? JSON.stringify(plan.plano)
+        : "",
     Acento: brandAccent(brand, refs.find((r) => r.accent)?.accent),
     "Enfoque visual": plan.enfoque,
     "Adaptación de marca": plan.adaptacion,

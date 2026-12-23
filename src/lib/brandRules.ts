@@ -217,6 +217,7 @@ export function brandIssues(brand: Brand, p: Partial<Piece>): string[] {
     ...(p.hashtags ?? []),
     p.brief?.["Guion de video complementario"],
     p.brief?.["Indicaciones de diseño"],
+    p.brief?.["Titular visual"],
   ].filter((t): t is string => typeof t === "string" && !!t.trim());
   const forbidden = prohibitedTerms(brand, texts);
   if (forbidden.length)

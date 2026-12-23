@@ -2,8 +2,18 @@
 
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useStudio } from "./ui";
-import { ChevronLeft, ChevronRight, Download, ImageOff } from "lucide-react";
+import { isTestPiece, Modal, useStudio } from "./ui";
+import { chooseBrief, currentStyle, proposalStyles } from "../lib/creative";
+import { channels } from "../lib/studio";
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  ImageOff,
+  PanelsTopLeft,
+  Shuffle,
+} from "lucide-react";
 import type { Brand, Channel, Piece } from "../lib/types";
 import { logoUrl } from "../lib/logos";
 import {
@@ -108,6 +118,286 @@ export function BrandedArt(props: Props) {
   );
 }
 
+type PickerProps = Omit<Props, "onReady"> & {
+  logo: string;
+  initialSeed: string;
+  close: () => void;
+};
+
+function SlidePager({
+  page,
+  count,
+  move,
+}: {
+  page: number;
+  count: number;
+  move: (index: number) => void;
+}) {
+  if (count < 2) return null;
+  return (
+    <div className={styles.pager}>
+      <button
+        type="button"
+        onClick={() => move(page - 1)}
+        disabled={!page}
+        aria-label="Lámina anterior"
+      >
+        <ChevronLeft size={18} />
+      </button>
+      <span aria-live="polite" aria-atomic="true">
+        Lámina {page + 1} de {count}
+      </span>
+      <button
+        type="button"
+        onClick={() => move(page + 1)}
+        disabled={page + 1 === count}
+        aria-label="Lámina siguiente"
+      >
+        <ChevronRight size={18} />
+      </button>
+    </div>
+  );
+}
+
+function DesignPicker({
+  piece,
+  brand,
+  channel,
+  source,
+  logo,
+  initialSeed,
+  close,
+}: PickerProps) {
+  const studio = useStudio();
+  const [headline, setHeadline] = useState(
+    piece.brief?.["Titular visual"] ?? "",
+  );
+  const [batch, changeBatch] = useState({ offset: 0, variation: initialSeed });
+  const [selection, select] = useState(0);
+  const [page, setPage] = useState(0);
+  const [issue, reportIssue] = useState("");
+  const thumbnails = useRef<(HTMLCanvasElement | null)[]>([]);
+  const detail = useRef<HTMLCanvasElement>(null);
+  const height = artHeight(piece.format, channel);
+  const options = useMemo(() => {
+    const recent = studio.db.pieces
+      .filter(
+        (p) =>
+          p.brand_id === piece.brand_id &&
+          p.id !== piece.id &&
+          !p.is_sample &&
+          p.status !== "idea" &&
+          !isTestPiece(p, studio.db),
+      )
+      .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
+      .slice(0, 14);
+    return [...proposalStyles(piece, recent), currentStyle(piece)];
+  }, [piece, studio.db]);
+  const proposals = useMemo(
+    () =>
+      Array.from({ length: 3 }, (_, i) => {
+        const composition = options[(batch.offset + i) % options.length];
+        const brief = {
+          ...piece.brief,
+          ...chooseBrief(piece, composition, batch.variation, headline),
+        };
+        const scenes = directArt({ ...piece, brief }, brand, source);
+        return { composition, scenes };
+      }),
+    [piece, brand, source, batch, headline, options],
+  );
+  const [painted, setPainted] = useState<{
+    proposals: typeof proposals;
+    ready: boolean[];
+    variation: string;
+    page: number;
+  }>();
+  const count = proposals[0].scenes.length;
+  const loading = painted?.proposals !== proposals || painted.page !== page;
+  const waiting = painted?.variation !== batch.variation || painted.page !== page;
+  const valid = !loading && painted.ready[selection];
+  const hint = [piece.hooks_ab?.a, piece.hooks_ab?.b].find(
+    (s) => s?.trim() && s.length <= 72,
+  );
+  // El lienzo de cada alternativa usa las mismas medidas y la misma función
+  // que la descarga. Nunca se guarda la selección solo por abrir una tarjeta.
+  useEffect(() => {
+    let current = true;
+    const timer = window.setTimeout(async () => {
+      const badge = await prepare(logo).catch(() => null);
+      if (!current) return;
+      const images = new Map<string, Promise<HTMLImageElement>>();
+      const ready = await Promise.all(
+        proposals.map(async ({ scenes }, index) => {
+          const scene = scenes[page];
+          if (!badge || !scene) return false;
+          try {
+            const picture = images.get(scene.image) ?? loadPicture(scene.image);
+            images.set(scene.image, picture);
+            const image = await picture;
+            if (!current) return false;
+            const ctx = thumbnails.current[index]?.getContext("2d");
+            if (!ctx) return false;
+            drawScene(ctx, image, badge, scene);
+            return true;
+          } catch {
+            return false;
+          }
+        }),
+      );
+      if (current)
+        setPainted({ proposals, ready, variation: batch.variation, page });
+    }, 110);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [proposals, logo, batch.variation, page]);
+  useEffect(() => {
+    const src = thumbnails.current[selection];
+    const canvas = detail.current;
+    if (!src || !canvas || !valid) return;
+    canvas.getContext("2d")?.drawImage(src, 0, 0, canvas.width, canvas.height);
+  }, [selection, valid, painted]);
+
+  function more() {
+    select(0);
+    reportIssue("");
+    changeBatch({
+      offset: (batch.offset + 3) % options.length,
+      variation: crypto.randomUUID(),
+    });
+  }
+  async function save() {
+    if (!valid || studio.busy || headline.length > 72) return;
+    reportIssue("");
+    const done = await studio.act(
+      {
+        type: "design",
+        piece_id: piece.id,
+        brand_id: brand.id,
+        expected_updated_at: piece.updated_at,
+        composition: proposals[selection].composition,
+        variation: batch.variation,
+        headline: headline.trim(),
+      },
+      "Diseño actualizado.",
+    );
+    if (done) close();
+    else
+      reportIssue(
+        "No se guardó el diseño. Revisa la pieza e inténtalo de nuevo.",
+      );
+  }
+
+  return (
+    <Modal title="Probar diseños" close={close} locked={studio.busy}>
+      <div className={styles.picker}>
+        <label className={styles.titleInput}>
+          <span>
+            Titular de portada <small>Opcional · {headline.length}/72</small>
+          </span>
+          <input
+            type="text"
+            value={headline}
+            aria-label="Titular de portada"
+            maxLength={72}
+            disabled={studio.busy}
+            placeholder={hint || "Conservar el titular actual"}
+            onChange={(e) => {
+              setPage(0);
+              setHeadline(e.target.value);
+              reportIssue("");
+            }}
+          />
+        </label>
+        <div
+          className={styles.compare}
+          role="group"
+          aria-label={count > 1 ? "Diseños del carrusel" : "Diseños de portada"}
+          aria-busy={loading}
+        >
+          {proposals.map(({ composition }, i) => {
+            const failed = !loading && !painted.ready[i];
+            return (
+              <button
+                key={composition}
+                type="button"
+                className={styles.option}
+                aria-pressed={selection === i}
+                disabled={studio.busy || failed}
+                onClick={() => {
+                  select(i);
+                  reportIssue("");
+                }}
+              >
+                <span
+                  className={styles.thumbnail + (waiting ? " shimmer" : "")}
+                >
+                  <canvas
+                    ref={(el) => {
+                      thumbnails.current[i] = el;
+                    }}
+                    width={width}
+                    height={height}
+                    aria-hidden="true"
+                    style={{ opacity: waiting || failed ? 0 : 1 }}
+                  />
+                  {failed && <span>Sin vista previa</span>}
+                </span>
+                <span className={styles.optionName}>
+                  {composition}
+                  {selection === i && <Check size={16} aria-hidden />}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <div className={styles.enlarged + (waiting ? " shimmer" : "")}>
+          <canvas
+            ref={detail}
+            width={width / 2}
+            height={height / 2}
+            aria-hidden="true"
+            style={{ opacity: waiting || (!loading && !valid) ? 0 : 1 }}
+          />
+        </div>
+        <SlidePager page={page} count={count} move={setPage} />
+        <div className={styles.confirm}>
+          <small aria-live="polite">
+            {issue ||
+              (!loading && !valid
+                ? page
+                  ? "Prueba otro diseño o revisa la lámina."
+                  : "Prueba otro diseño o acorta el titular."
+                : channels[channel] + " · Se aplicará a todos los canales.")}
+          </small>
+          <div className={styles.actions}>
+            <button
+              type="button"
+              className="btn"
+              onClick={more}
+              disabled={studio.busy}
+            >
+              <Shuffle size={16} aria-hidden />
+              Ver más
+            </button>
+            <button
+              type="button"
+              className="primary"
+              disabled={!valid || studio.busy || headline.length > 72}
+              onClick={() => void save()}
+            >
+              <Check size={16} aria-hidden />
+              Usar diseño
+            </button>
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 function Artwork({
   piece,
   brand,
@@ -118,6 +408,12 @@ function Artwork({
 }: Props & { logo?: string }) {
   const studio = useStudio();
   const [page, setPage] = useState(0);
+  const [designSeed, tryDesign] = useState("");
+  const editable =
+    piece.status === "pending_approval" &&
+    !piece.is_sample &&
+    !isTestPiece(piece, studio.db) &&
+    piece.brand_id === brand.id;
   const pages = useMemo(
     () => directArt(piece, brand, source),
     [piece, brand, source],
@@ -168,31 +464,60 @@ function Artwork({
     };
   }, [logo, scene]);
 
-  if (!logo || !title || error) {
-    return (
-      <div className={styles.warning} role="alert">
-        <ImageOff size={20} aria-hidden />
-        {!logo ? (
-          <p>
-            Falta el logo de {brand.name}.{" "}
-            <Link
-              href="/marca"
-              prefetch={false}
-              onNavigate={(event) => {
-                event.preventDefault();
-                studio.go("marca");
-              }}
-            >
-              Subir en Guía de marca
-            </Link>
-          </p>
-        ) : (
-          <p>
-            {error ||
-              "Separa el texto de cada lámina de las indicaciones visuales para preparar el carrusel."}
-          </p>
+  const designTools =
+    editable && logo && pages.length > 0 ? (
+      <div className={styles.designTools}>
+        <span>{currentStyle(piece)}</span>
+        <button
+          type="button"
+          className="btn"
+          disabled={studio.busy}
+          onClick={() => tryDesign(crypto.randomUUID())}
+        >
+          <PanelsTopLeft size={16} aria-hidden />
+          Probar diseños
+        </button>
+        {designSeed && (
+          <DesignPicker
+            piece={piece}
+            brand={brand}
+            channel={channel}
+            source={source}
+            logo={logo}
+            initialSeed={designSeed}
+            close={() => tryDesign("")}
+          />
         )}
       </div>
+    ) : null;
+  if (!logo || !title || error) {
+    return (
+      <>
+        {designTools}
+        <div className={styles.warning} role="alert">
+          <ImageOff size={20} aria-hidden />
+          {!logo ? (
+            <p>
+              Falta el logo de {brand.name}.{" "}
+              <Link
+                href="/marca"
+                prefetch={false}
+                onNavigate={(event) => {
+                  event.preventDefault();
+                  studio.go("marca");
+                }}
+              >
+                Subir en Guía de marca
+              </Link>
+            </p>
+          ) : (
+            <p>
+              {error ||
+                "Separa el texto de cada lámina de las indicaciones visuales para preparar el carrusel."}
+            </p>
+          )}
+        </div>
+      </>
     );
   }
   function move(index: number) {
@@ -202,6 +527,7 @@ function Artwork({
   }
   return (
     <div className={styles.art}>
+      {designTools}
       <div className={styles.stage + (!png ? " shimmer" : "")} aria-busy={!png}>
         <canvas
           ref={canvas}
@@ -219,29 +545,7 @@ function Artwork({
         />
       </div>
       <div className={styles.controls}>
-        {count > 1 && (
-          <div className={styles.pager}>
-            <button
-              type="button"
-              onClick={() => move(page - 1)}
-              disabled={!page}
-              aria-label="Lámina anterior"
-            >
-              <ChevronLeft size={18} />
-            </button>
-            <span aria-live="polite">
-              Lámina {page + 1} de {count}
-            </span>
-            <button
-              type="button"
-              onClick={() => move(page + 1)}
-              disabled={page + 1 === count}
-              aria-label="Lámina siguiente"
-            >
-              <ChevronRight size={18} />
-            </button>
-          </div>
-        )}
+        <SlidePager page={page} count={count} move={move} />
         {png && (
           <a
             href={png}

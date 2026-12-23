@@ -1,3 +1,4 @@
+import { compositions } from "../artDirection";
 import { z } from "zod";
 import { artworkPath } from "./files";
 
@@ -56,6 +57,19 @@ export const dispatchBody = z
   });
 
 export const actionBody = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("design"),
+    piece_id: uuid,
+    brand_id: uuid,
+    expected_updated_at: instant,
+    composition: z.enum(compositions),
+    variation: uuid,
+    headline: z
+      .string()
+      .trim()
+      .max(72)
+      .regex(/^[^\p{Cc}\p{Cf}]*$/u),
+  }),
   z
     .strictObject({
       type: z.literal("learning"),

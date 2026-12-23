@@ -36,7 +36,8 @@ import type { Agent, AgentKey, Run } from "../lib/types";
 import { Empty, Heading, Modal, useStudio } from "./ui";
 import { Account } from "./Account";
 import { Users } from "./Users";
-import { VisualReferences } from "./VisualReferences";
+import { WebExplorer } from "./WebExplorer";
+import { ReferencesButton, VisualReferences } from "./VisualReferences";
 import { editorialDay } from "../lib/editorial";
 import { logoUrl } from "../lib/logos";
 import logoStyles from "./LogoUpload.module.css";
@@ -144,6 +145,10 @@ function AgentEditor({ agent, close }: { agent: Agent; close: () => void }) {
     <Modal title={agent.name} close={close}>
       <form className="stack" onSubmit={save}>
         <p>{agent.role_description}</p>
+        <div className="flex flex-wrap gap-2">
+          <ReferencesButton />
+          <WebExplorer initialAgent={agent.key} />
+        </div>
         <div className="mg-line">
           <span className="mg-sub">
             <strong>{active ? "Activo" : "En pausa"}</strong>
@@ -371,7 +376,10 @@ function AgentList() {
       <Heading
         title="Agentes y costos"
         sub={brand.name + " · Costos estimados en USD"}
-      />
+      >
+        <ReferencesButton />
+        <WebExplorer />
+      </Heading>
       <div className="mg-grid">
         {db.agents.map((a) => {
           const Icon = agentIcons[a.key];
@@ -953,10 +961,10 @@ export function BrandPage() {
           Guardar cambios
         </button>
       </Heading>
-      <BrandLogo />
       <div style={{ marginBottom: 18 }}>
         <VisualReferences />
       </div>
+      <BrandLogo />
       <form id="studio-brand-guide" onSubmit={save}>
         {focus && (
           <section className="card stack" style={{ marginBottom: 18 }}>

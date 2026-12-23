@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { makeSeed } from "../src/data/seed";
+import { compositionDescriptions, compositions } from "../src/lib/artDirection";
 import {
   generateStage,
   GeminiError,
   GeminiOutputError,
   modelFor,
+  requestGeneration,
   type Idea,
   type RetryAttempt,
 } from "../src/lib/server/gemini";
@@ -16,6 +18,31 @@ const { agents, brands } = makeSeed();
 const [brand, corca] = brands;
 const agent = (key: AgentKey) => agents.find((a) => a.key === key)!;
 const date = "2026-12-22";
+const creative = {
+  direction: "Relata el día desde el punto de vista del cliente.",
+  avoid: ["Abrir con una pregunta sobre guardias", "Listado de tareas"],
+  compositions: ["Foco", "Ventana"],
+};
+const web = {
+  findings: "Carteles con recortes asimétricos y tipografía a gran escala.",
+  sources: ["https://example.invalid/cartel"],
+  searchedAt: "2026-12-22T15:30:00.000Z",
+};
+function assertCreativeFreedom(instructions: string) {
+  assert.match(
+    instructions,
+    /incluidos los colaboradores.*cualquier disciplina/,
+  );
+  assert.match(instructions, /dejan abierta la búsqueda de referencias/);
+  assert.match(instructions, /sin copiar la ejecución/);
+  assert.match(
+    instructions,
+    /mensaje, la voz y la identidad visual de la marca/,
+  );
+  assert.match(instructions, /creative\.direction es un disparador opcional/);
+  assert.match(instructions, /creative\.avoid/);
+  assert.doesNotMatch(instructions, /site:/i);
+}
 const ideas: Idea[] = ["Guardias", "Visitas", "Seguimiento"].map(
   (title, i) => ({
     title,
@@ -61,6 +88,48 @@ const copy = {
   hashtags: ["#Ventas", "#México"],
 };
 
+async function verifySearchResponses(key: string) {
+  const candidate = {
+    finishReason: "STOP",
+    content: { parts: [{ text: web.findings }] },
+    groundingMetadata: {
+      groundingChunks: [{ web: { uri: web.sources[0], title: "Cartel" } }],
+    },
+  };
+  const steps = [
+    { type: "google_search_call", arguments: { queries: ["cartel"] } },
+    {
+      type: "google_search_result",
+      result: [{ search_suggestions: "Búsqueda" }],
+    },
+    {
+      type: "model_output",
+      content: [
+        {
+          type: "text",
+          text: web.findings,
+          annotations: [
+            { type: "url_citation", url: web.sources[0], title: "Cartel" },
+          ],
+        },
+      ],
+    },
+  ];
+  for (const [model, payload] of [
+    ["gemini-3.5-flash-lite", { candidates: [candidate] }],
+    ["gemini-4-hydrogen", { status: "completed", steps }],
+  ] as const) {
+    const generated = await requestGeneration(
+      async () => Response.json(payload),
+      model,
+      key,
+    );
+    assert.equal(generated.result.content, web.findings);
+    assert.equal(generated.result.complete, true);
+    assert.deepEqual(generated.raw, payload);
+  }
+}
+
 async function test() {
   const key = randomUUID();
   let calls = 0;
@@ -93,6 +162,7 @@ async function test() {
           responseMimeType: string;
           responseJsonSchema: { properties: Record<string, unknown> };
         };
+        systemInstruction: { parts: { text: string }[] };
         contents: { parts: { text: string }[] }[];
       }
     | undefined;
@@ -106,6 +176,18 @@ async function test() {
     enfoque: "Dar prioridad a la captura",
     adaptacion: "Usar el azul de la marca y su tipografía.",
   };
+  function assertArtSchema(value: unknown, expected: readonly string[]) {
+    const schema = value as {
+      required: string[];
+      properties: {
+        composicion: { enum: string[] };
+        titular: { type: string };
+      };
+    };
+    assert.deepEqual(schema.properties.composicion.enum, expected);
+    assert.equal(schema.properties.titular.type, "string");
+    assert.ok(!schema.required.includes("titular"));
+  }
   const withReview = (schema: { properties: Record<string, unknown> }) => {
     assert.ok(schema.properties.revision);
     return typeof output === "object" && output !== null
@@ -117,6 +199,10 @@ async function test() {
     data: "cmVmZXJlbmNpYQ==",
     note: "Me gusta la escala de la foto.",
   };
+  const references = Array.from({ length: 5 }, (_, i) => ({
+    ...reference,
+    note: reference.note + " " + (i + 1),
+  }));
   const original = globalThis.fetch;
   const env = { ...process.env };
   Date.now = () => clock;
@@ -167,10 +253,18 @@ async function test() {
       assert.equal(body.contents, undefined);
       assert.equal(body.tools, undefined);
       if (Array.isArray(body.input)) {
-        assert.equal(
-          JSON.parse(body.input[0].text).guia,
-          expectedBrand.brand_md,
+        const context = JSON.parse(body.input[0].text);
+        assertCreativeFreedom(body.system_instruction);
+        assert.equal(context.guia, expectedBrand.brand_md);
+        assert.deepEqual(context.creative, creative);
+        assert.deepEqual(context.web, web);
+        assert.equal(body.input.length, references.length + 1);
+        assert.equal(context.referencias_visuales.length, references.length);
+        assertArtSchema(
+          body.response_format.schema.properties.visual,
+          creative.compositions,
         );
+        assert.doesNotMatch(body.system_instruction, /laberinto con ruta azul/);
         assert.deepEqual(body.input[1], {
           type: "image",
           mime_type: "image/jpeg",
@@ -216,6 +310,16 @@ async function test() {
     );
     assert.equal(headers.get("Api-Revision"), null);
     request = JSON.parse(raw);
+    assert.ok(request);
+    const context = JSON.parse(request.contents[0].parts[0].text);
+    const instructions = request.systemInstruction.parts[0].text;
+    if (context.creative) assertCreativeFreedom(instructions);
+    if (context.colaboracion) {
+      assert.match(instructions, /perspectiva del agente colaborador/);
+    }
+    if (context.referencias_visuales?.length) {
+      assert.match(instructions, /transferir el efecto de una decisión visual/);
+    }
     assert.equal(
       request?.generationConfig.responseMimeType,
       "application/json",
@@ -258,6 +362,7 @@ async function test() {
       /Configura Gemini/,
     );
     process.env.GEMINI_API_KEY = key;
+    await verifySearchResponses(key);
     await assert.rejects(
       generateStage(agent("smm"), brand, { date }),
       /publicación/,
@@ -274,7 +379,7 @@ async function test() {
     const result = await generateStage(
       { ...agent("researcher"), model_name: "gemini-2.5-flash" },
       brand,
-      { date },
+      { date, creative, references, web },
     );
     assert.deepEqual(result.output, { ideas });
     assert.deepEqual(result.revision, revision);
@@ -284,10 +389,23 @@ async function test() {
     assert.equal(result.tokens_output, 600);
     assert.equal(result.cost_usd, 0.0018);
     assert.ok(request?.generationConfig.responseJsonSchema.properties.ideas);
-    assert.equal(
-      JSON.parse(request.contents[0].parts[0].text).guia,
-      brand.brand_md,
+    const research = JSON.parse(request.contents[0].parts[0].text);
+    assert.equal(research.guia, brand.brand_md);
+    assert.deepEqual(research.creative, creative);
+    assert.equal(research.catalogo_visual, undefined);
+    assert.deepEqual(research.web, web);
+    assert.deepEqual(
+      research.referencias_visuales,
+      references.map(({ note }, i) => ({ imagen: i + 1, nota: note })),
     );
+    assert.equal(request.contents[0].parts.length, references.length + 1);
+    assert.match(request.systemInstruction.parts[0].text, /Behance/);
+    assert.doesNotMatch(
+      request.systemInstruction.parts[0].text,
+      /No tienes acceso a búsquedas/,
+    );
+    assert.ok(!JSON.stringify(result).includes(reference.data));
+    assert.ok(!JSON.stringify(result).includes(web.sources[0]));
     process.env.GEMINI_MODEL = "  gemini-3.1-flash-lite ";
     for (const model_name of [
       "",
@@ -315,6 +433,10 @@ async function test() {
       { date, ideas },
     );
     assert.match(requested, /gemini-3\.5-flash-lite:/);
+    assertArtSchema(
+      request.generationConfig.responseJsonSchema.properties.visual,
+      compositions,
+    );
     await generateStage(
       { ...agent("director"), model_name: "gemini-3.6-flash" },
       brand,
@@ -324,9 +446,40 @@ async function test() {
     const directed = await generateStage(agent("director"), brand, {
       date,
       ideas,
+      web,
+      creative: {
+        ...creative,
+        compositions: [...creative.compositions, "Inexistente", "Foco"],
+      },
       references: [reference],
+      collaborator: {
+        role: "Diseño",
+        instructions: "Crea contraste",
+        rules: [],
+      },
     });
     assert.deepEqual(directed.visual, visual);
+    const directedContext = JSON.parse(request.contents[0].parts[0].text);
+    assert.equal(directedContext.colaboracion.role, "Diseño");
+    assert.deepEqual(directedContext.creative, creative);
+    assert.deepEqual(directedContext.web, web);
+    assert.deepEqual(directedContext.catalogo_visual, {
+      Ventana: compositionDescriptions.Ventana,
+      Foco: compositionDescriptions.Foco,
+    });
+    assertArtSchema(
+      request.generationConfig.responseJsonSchema.properties.visual,
+      creative.compositions,
+    );
+    assert.match(
+      request.systemInstruction.parts[0].text,
+      /laberinto con ruta azul/,
+    );
+    assert.match(request.systemInstruction.parts[0].text, /visual\.titular/);
+    assert.match(
+      request.systemInstruction.parts[0].text,
+      /tres capas de cristal/,
+    );
     assert.deepEqual(request.contents[0].parts[1], {
       inlineData: { mimeType: "image/jpeg", data: reference.data },
     });
@@ -336,6 +489,49 @@ async function test() {
       reference.note,
     );
     assert.ok(!JSON.stringify(directed).includes(reference.data));
+    const plano = {
+      x: 23,
+      y: 77,
+      escala: 80,
+      alineacion: "derecha",
+      fondo: "marca",
+      detalle: "halo",
+    };
+    for (const composicion of compositions) {
+      const art = {
+        ...visual,
+        composicion,
+        titular: "Tu cliente ya llegó",
+        ...(composicion === "Libre" ? { plano } : {}),
+      };
+      output = { ...direction, visual: art };
+      const choice = await generateStage(agent("director"), brand, {
+        date,
+        ideas,
+        creative: { ...creative, compositions: [composicion] },
+      });
+      assertArtSchema(
+        request.generationConfig.responseJsonSchema.properties.visual,
+        [composicion],
+      );
+      assert.deepEqual(choice.visual, art);
+      assert.deepEqual(choice.output, direction);
+    }
+    for (const change of [
+      { composicion: "Inexistente" },
+      { composicion: "Libre", plano: { ...plano, x: 101 } },
+      { composicion: "Libre", plano: { ...plano, detalle: "Otro" } },
+      { titular: "x".repeat(73) },
+      { titular: "Ventas garantizadas" },
+      { titular: "Prueba 30 días gratis" },
+      { titular: "https://example.invalid/" },
+    ]) {
+      output = { ...direction, visual: { ...visual, ...change } };
+      await assert.rejects(
+        generateStage(agent("director"), brand, { date, ideas }),
+        GeminiOutputError,
+      );
+    }
     output = { ...direction, revision: { criterio: "", mejora: "" } };
     await assert.rejects(
       generateStage(agent("director"), brand, { date, ideas }),
@@ -358,17 +554,47 @@ async function test() {
           ? { design_notes: "Usa azul" }
           : { script: "Nuevo guion" };
       assert.deepEqual(
-        (await generateStage(agent(task), brand, { date, piece, note })).output,
+        (
+          await generateStage(agent(task), brand, {
+            date,
+            piece,
+            note,
+            creative,
+            references,
+            web,
+            collaborator:
+              task === "creator"
+                ? { role: "Video", instructions: "Varía el ritmo", rules: [] }
+                : undefined,
+          })
+        ).output,
         output,
       );
-      assert.equal(
-        JSON.parse(request.contents[0].parts[0].text)
-          .correccion_del_director_creativo,
-        note,
-      );
+      const context = JSON.parse(request.contents[0].parts[0].text);
+      assert.deepEqual(context.creative, creative);
+      assert.deepEqual(context.web, web);
+      if (task === "creator") assert.equal(context.colaboracion.role, "Video");
+      assert.equal(request.contents[0].parts.length, references.length + 1);
+      assert.equal(context.correccion_del_director_creativo, note);
     }
     output = copy;
-    const revised = await generateStage(agent("copy"), brand, { date, piece });
+    const revised = await generateStage(agent("copy"), brand, {
+      date,
+      piece,
+      creative,
+      web,
+      references,
+      collaborator: {
+        role: "Redes",
+        instructions: "Adapta el tono",
+        rules: [],
+      },
+    });
+    const revisedContext = JSON.parse(request.contents[0].parts[0].text);
+    assert.deepEqual(revisedContext.creative, creative);
+    assert.deepEqual(revisedContext.web, web);
+    assert.equal(revisedContext.colaboracion.role, "Redes");
+    assert.equal(request.contents[0].parts.length, references.length + 1);
     assert.deepEqual(revised.output.copy_by_channel, {
       ...copy.copy_by_channel,
       facebook: "Inmobiliarias",
@@ -467,7 +693,9 @@ async function test() {
     output = { design_notes: "Usa contraste y conserva el logo." };
     const designed = await generateStage(agent("designer"), corca, {
       date,
-      references: [reference],
+      creative,
+      references,
+      web,
     });
     assert.deepEqual(designed.visual, visual);
     output = { script: "Qué revisar antes de poner tu propiedad en venta." };
@@ -643,7 +871,7 @@ async function test() {
     await assert.rejects(generate(), /modelo de respaldo/);
     assert.deepEqual(timeline, []);
     console.log(
-      "✓ Gemini simulado. Modelos, seis agentes, cuatro canales, correcciones, guías, costos, reintentos, plazos, respaldo y mensajes sin credenciales.",
+      "✓ Gemini simulado. Seis agentes y colaboración de Redes, libertad creativa, cuatro canales, correcciones, guías, modelos, costos, reintentos, plazos, respaldo y mensajes sin credenciales.",
     );
   } finally {
     globalThis.fetch = original;

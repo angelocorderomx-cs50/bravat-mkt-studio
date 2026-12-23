@@ -1,3 +1,4 @@
+import { explore } from "../../../lib/server/explore";
 import { after } from "next/server";
 import { reconcileBuffer } from "../../../lib/server/bufferStudio";
 import { queueFeedback } from "../../../lib/server/queueFeedback";
@@ -52,6 +53,7 @@ export function POST(request: Request) {
     const params = new URL(request.url).searchParams;
     const brand = params.get("references");
     if (brand !== null) return changeReference(request, brand, user.role);
+    if (params.has("explore")) return explore(request, id);
     if (params.get("check") === "gemini") return checkModels();
     const logo = params.get("logo");
     if (logo !== null) return uploadLogo(request, user.role, logo);

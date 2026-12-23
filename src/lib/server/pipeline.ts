@@ -1,3 +1,7 @@
+import { randomUUID } from "node:crypto";
+import { creativePlan, pastStyles } from "../creative";
+import { compositionDescriptions } from "../artDirection";
+import { webResearch, sourceBrief } from "./webResearch";
 import { visualReferences } from "./references";
 import { productionGrades, stageGrade, visualBrief } from "./quality";
 import { readMemory } from "./memory";
@@ -30,6 +34,11 @@ type Context = {
   applied?: Set<string>;
   trends?: Input["trends"];
   visualHistory?: string[];
+  creative?: ReturnType<typeof creativePlan>["options"];
+  refs?: Input["references"];
+  web?: Awaited<ReturnType<typeof webResearch>>;
+  recent?: string[];
+  variation?: string;
 };
 const media: Channel[] = ["gbp", "facebook", "instagram", "tiktok"];
 const dailyStages: AgentKey[] = ["researcher", "director", "creator", "copy"];
@@ -116,8 +125,7 @@ async function execute(
         date: t.created_at.slice(0, 10),
       }));
   }
-  const visualStage = key === "designer" || key === "director";
-  const references = visualStage ? await visualReferences(db, brand.id) : [];
+  const references = ctx.refs ?? [];
   const support =
     key === "director"
       ? "designer"
@@ -159,8 +167,8 @@ async function execute(
         ...baseAgent,
         system_prompt: [
           baseAgent.system_prompt,
-          "Pilar editorial para hoy: " + focus.name + ". " + focus.advice,
-          "Usa esa línea editorial en las tres ideas y conserva el pilar elegido en el brief y las adaptaciones.",
+          "Sugerencia de enfoque para hoy: " + focus.name + ". " + focus.advice,
+          "Puedes proponer otros caminos de la guía. Sorprende en la forma de contar y elige por utilidad e impacto, no por una fórmula.",
           focus.noListing
             ? "No hay ficha de propiedad ni evidencia de disponibilidad. Sustituye el anuncio por orientación local, sin prometer una oferta."
             : "",
@@ -218,7 +226,26 @@ async function execute(
         trends: ctx.trends,
         collaborator,
         references,
-        visualHistory: visualStage ? ctx.visualHistory : undefined,
+        creative: ctx.creative,
+        web: ctx.web,
+        visualHistory: ctx.visualHistory,
+        piece: input.piece
+          ? {
+              ...input.piece,
+              brief: Object.fromEntries(
+                Object.entries(input.piece.brief ?? {}).filter(
+                  ([k]) =>
+                    ![
+                      "Variación visual",
+                      "Fuentes consultadas",
+                      "Consulta en línea",
+                      "Diseños previos",
+                      "Plano visual",
+                    ].includes(k),
+                ),
+              ),
+            }
+          : undefined,
       },
       async ({ model, duration_ms, error_message, nextModel }) => {
         const { error: attemptError } = await db.from("agent_runs").insert({
@@ -237,6 +264,24 @@ async function execute(
     );
     const grade = stageGrade(key, brand, output, input.piece, revision, visual);
     const art = visual ? visualBrief(brand, visual, references) : undefined;
+    if (art && visual && ctx.creative) {
+      const permitted = ctx.creative.compositions;
+      // El proveedor puede ignorar el enum. Se conserva un diseño distinto también en esa situación.
+      if (!permitted.includes(visual.composicion)) {
+        const chosen = permitted[0];
+        art.Composición = chosen;
+        art["Plano visual"] = "";
+        art["Enfoque visual"] = compositionDescriptions[chosen];
+        art["Adaptación de marca"] =
+          "Se cambió el encuadre para distinguirlo del trabajo reciente.";
+      }
+      Object.assign(art, {
+        "Variación visual": ctx.variation,
+        "Diseños previos": pastStyles(input.piece).join("|"),
+        "Enfoque creativo": ctx.creative.direction,
+        ...sourceBrief(ctx.web),
+      });
+    }
     const { error: writeError } = await db
       .from("agent_runs")
       .update({
@@ -296,21 +341,45 @@ async function execute(
   }
 }
 
-async function research(ctx: Context) {
+async function prepare(ctx: Context, agent: Agent, piece?: Piece) {
   const { data, error } = await ctx.db
     .from("content_pieces")
-    .select("title,brief")
+    .select("id,brand_id,title,brief,hooks_ab,format,status,is_sample")
     .eq("brand_id", ctx.brand.id)
-    .order("created_at", { ascending: false })
+    .eq("is_sample", false)
+    .order("updated_at", { ascending: false })
     .limit(14);
   check(error, "No se pudo consultar el historial de la marca.");
-  ctx.visualHistory = (data ?? [])
-    .slice(0, 4)
-    .map((p) => p.brief?.["Composición"])
-    .filter(Boolean);
-  const output = await execute(ctx, "researcher", {
-    recent: (data ?? []).map((p) => p.title),
-  });
+  const previous = (data ?? []).filter(
+    (p) =>
+      p.brand_id === ctx.brand.id &&
+      !p.is_sample &&
+      p.status !== "idea" &&
+      p.id !== piece?.id,
+  );
+  ctx.variation = randomUUID();
+  const plan = creativePlan(previous, piece, ctx.variation);
+  ctx.visualHistory = plan.history;
+  ctx.creative = plan.options;
+  ctx.recent = previous.map((p) => p.title);
+  ctx.refs = await visualReferences(ctx.db, ctx.brand.id);
+  if (process.env.STUDIO_ONLINE_RESEARCH !== "false") {
+    ctx.web = await webResearch({
+      db: ctx.db,
+      agent,
+      user: ctx.user,
+      brand: ctx.brand,
+      date: ctx.date,
+      deadline: ctx.deadline,
+      lease: ctx.lease,
+      pieceId: piece?.id,
+    });
+    ctx.invoked = true;
+  }
+}
+async function research(ctx: Context) {
+  await prepare(ctx, getAgent(ctx.agents, "researcher"));
+  const output = await execute(ctx, "researcher", { recent: ctx.recent });
   return output.ideas as Idea[];
 }
 function direction(output: Record<string, unknown>) {
@@ -535,6 +604,7 @@ export async function runSelected(
       .single();
     if (trend.data) input.ideas = [trend.data as Trend];
   }
+  await prepare(ctx, getAgent(ctx.agents, key), piece);
   const result = await execute(ctx, key, input);
   let patch: Partial<Piece>;
   if (key === "director") {
@@ -559,6 +629,11 @@ export async function runSelected(
   } else {
     patch = result as Partial<Piece>;
   }
+  if (ctx.web)
+    patch.brief = {
+      ...(patch.brief ?? piece.brief),
+      ...sourceBrief(ctx.web, piece.brief),
+    };
   const updated = await db
     .from("content_pieces")
     .update({

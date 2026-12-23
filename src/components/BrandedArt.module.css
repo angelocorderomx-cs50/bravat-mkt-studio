@@ -72,3 +72,175 @@
   font-weight: 650;
   text-decoration: underline;
 }
+
+.designTools,
+.titleInput > span,
+.confirm,
+.actions,
+.optionName {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.designTools,
+.titleInput > span,
+.confirm {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.designTools {
+  padding: 8px 12px;
+  background: var(--bg-soft);
+  border-bottom: 1px solid var(--border);
+}
+.designTools > span {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink-soft);
+}
+.designTools > button {
+  color: var(--blue-dark);
+  border-color: var(--blue-border);
+  min-height: 38px;
+  padding: 8px 11px;
+}
+/* La confirmación final solo permite inspeccionar el arte ya revisado. */
+:global(dialog[aria-label="Confirmar canales"]) .designTools {
+  display: none;
+}
+:global(dialog[open]):not(:global(.wide)):has(.picker) {
+  max-width: min(94vw, 908px);
+}
+.picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+.picker .pager {
+  justify-content: center;
+  gap: 14px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.picker .pager button {
+  padding: 10px;
+}
+.titleInput small,
+.confirm small {
+  color: var(--ink-soft);
+  font-weight: 500;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.compare {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  align-items: center;
+  background: #fff;
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  color: var(--ink);
+  overflow: hidden;
+  min-width: 0;
+}
+.option[aria-pressed="true"] {
+  outline: 2px solid var(--blue-dark);
+  outline-offset: 1px;
+  border-color: transparent;
+}
+.option:focus-visible {
+  outline-offset: 4px;
+}
+.option:hover:not(:disabled) {
+  border-color: var(--blue);
+}
+.thumbnail,
+.enlarged {
+  display: grid;
+  place-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  position: relative;
+  background: var(--bg-soft);
+  min-width: 0;
+  width: 100%;
+}
+.thumbnail canvas,
+.enlarged canvas {
+  width: 100%;
+  min-width: 0;
+  max-height: 48dvh;
+  object-fit: contain;
+  height: auto;
+}
+.thumbnail > span {
+  position: absolute;
+  font-size: 12px;
+  text-align: center;
+  color: var(--ink-soft);
+}
+.optionName {
+  font-size: 13px;
+  font-weight: 650;
+  justify-content: center;
+  padding: 12px 4px;
+  min-height: 44px;
+  gap: 5px;
+}
+.option[aria-pressed="true"] .optionName {
+  color: var(--blue-dark);
+  background: var(--blue-soft);
+}
+.enlarged {
+  display: none;
+}
+@media (max-width: 620px) {
+  .picker {
+    gap: 13px;
+  }
+  .compare {
+    gap: 8px;
+  }
+  .option {
+    border-radius: 10px;
+  }
+  .optionName {
+    font-size: 11px;
+    min-height: 31px;
+    padding: 5px 1px;
+  }
+  .optionName svg {
+    display: none;
+  }
+  .thumbnail canvas {
+    max-height: 15dvh;
+  }
+  .enlarged {
+    display: grid;
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .enlarged canvas {
+    max-height: min(32dvh, 310px);
+  }
+  .actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    width: 100%;
+  }
+  .actions button {
+    padding: 10px 5px;
+    gap: 5px;
+  }
+  .titleInput input {
+    font-size: 16px;
+  }
+}

@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import sharp from "sharp";
 import { z } from "zod";
 import type { User } from "../types";
+import { referenceLink } from "../behance";
 import { ApiError, readBody } from "./http";
 import { serviceDatabase } from "./session";
 
@@ -24,6 +25,7 @@ const noteText = z
   .refine((s) => !s.includes("\0"));
 const uuid = z.uuid();
 const action = z.discriminatedUnion("action", [
+  z.strictObject({action:z.literal("link"),url:z.string().trim().max(2048),note:noteText.default("")}),
   z.strictObject({ action: z.literal("remove"), id: uuid }),
   z.strictObject({ action: z.literal("promote"), id: uuid }),
   z.strictObject({
@@ -34,6 +36,7 @@ const action = z.discriminatedUnion("action", [
   }),
 ]);
 type Reference = {
+  project_url?:string|null;
   id: string;
   brand_id: string;
   note: string;
@@ -70,7 +73,7 @@ async function brandAccess(brand: string, role: User["role"]) {
 function recent(db: SupabaseClient, brand: string) {
   return db
     .from(table)
-    .select("id,brand_id,note,updated_at", { count: "exact" })
+    .select("id,brand_id,note,updated_at,project_url", { count: "exact" })
     .eq("brand_id", brand)
     .order("updated_at", { ascending: false })
     .order("id");
@@ -84,7 +87,7 @@ function owned(rows: Reference[], brand: string) {
         uuid.safeParse(row.id).success &&
         typeof row.note === "string",
     )
-    .slice(0, countPerPage);
+    ;
 }
 
 export async function referenceGallery(
@@ -107,11 +110,12 @@ export async function referenceGallery(
   );
   if (error || !data)
     throw new ApiError(503, "No se pudieron cargar las referencias.");
-  const rows = owned(data, brand);
+  const rows = owned(data, brand).slice(0,countPerPage);
+  const images=rows.filter(r=>!r.project_url);
   const urls = new Map<string, string>();
-  if (rows.length) {
+  if (images.length) {
     const signed = await db.storage.from(bucket).createSignedUrls(
-      rows.map((r) => key(brand, r.id)),
+      images.map((r) => key(brand, r.id)),
       1800,
     );
     if (signed.error)
@@ -122,7 +126,10 @@ export async function referenceGallery(
   }
   return {
     total: count ?? rows.length,
-    items: rows.map(({ id, note, updated_at }) => ({
+    items: rows.map(({ id, note, updated_at,project_url }) => ({
+      ...(project_url
+        ? referenceLink(project_url) ?? { kind: "web", url: null }
+        : { kind: "image" }),
       id,
       note,
       updated_at,
@@ -264,17 +271,36 @@ export async function changeReference(
     }
   } else {
     const input = await readBody(request, action, 4096);
-    if (input.action === "remove") {
+    if (input.action === "link") {
+      const link = referenceLink(input.url);
+      if (!link)
+        throw new ApiError(400, "Pega un enlace HTTPS público o un proyecto de Behance.");
+      // Un proyecto conserva su ID aunque cambie el título. En otras páginas,
+      // tanto la ruta completa como la consulta pueden identificar el contenido.
+      const unique = link.kind === "behance"
+        ? link.url.split("/").slice(0, 5).join("/")
+        : link.url;
+      const { error } = await db.from(table).insert({
+        id: randomUUID(),
+        brand_id: brand,
+        project_url: link.url,
+        note: input.note,
+        fingerprint: createHash("sha256").update(unique).digest("hex"),
+      });
+      if (error?.code === "23505")
+        throw new ApiError(409, "Este enlace ya está en las referencias de la marca.");
+      if (error) throw new ApiError(503, "No se pudo guardar el enlace.");
+    } else if (input.action === "remove") {
       const { data, error } = await db
         .from(table)
-        .select("id")
+        .select("id,project_url")
         .eq("brand_id", brand)
         .eq("id", input.id)
         .maybeSingle();
       if (error) throw new ApiError(503, "No se pudo verificar la referencia.");
       if (!data) throw changed();
       // Si Storage falla, la fila sigue disponible para volver a intentarlo.
-      const removed = await storage.remove([key(brand, input.id)]);
+      const removed = data.project_url?{error:null}:await storage.remove([key(brand, input.id)]);
       if (removed.error)
         throw new ApiError(
           502,
@@ -348,19 +374,28 @@ async function accent(input: Buffer) {
   );
 }
 
-// El diseñador recibe JPEG reducidos y notas, nunca URLs, rutas ni permisos.
+export async function referenceLinks(db:SupabaseClient,brandId:string) {
+  const {data,error}=await recent(db,brandId).not("project_url","is",null).limit(20);
+  if(error)throw new ApiError(503,"No se pudieron consultar los enlaces de referencia.");
+  return owned(data??[],brandId).flatMap(row=>{
+    const link = referenceLink(row.project_url);
+    return link ? [{ url: link.url, note: row.note.slice(0, 240) }] : [];
+  });
+}
+// Límite técnico por petición, independiente del número de adjuntos guardados en la galería.
+// El equipo recibe imágenes reducidas y notas, nunca rutas ni permisos.
 export async function visualReferences(
   db: SupabaseClient,
   brandId: string,
 ): Promise<VisualReference[]> {
   if (!uuid.safeParse(brandId).success) return [];
-  const { data, error } = await recent(db, brandId).limit(countPerPage);
+  const { data, error } = await recent(db, brandId).is("project_url",null).limit(12);
   if (error || !data) {
     console.warn("Studio · Referencias visuales no disponibles.");
     return [];
   }
   const results = await Promise.all(
-    owned(data, brandId).map(async (row): Promise<VisualReference | null> => {
+    owned(data, brandId).filter(row=>!row.project_url).slice(0,12).map(async (row): Promise<VisualReference | null> => {
       try {
         const file = await db.storage
           .from(bucket)

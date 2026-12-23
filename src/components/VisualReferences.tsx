@@ -1,9 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
+  ExternalLink,
+  Globe,
+  Link2,
   ImageOff,
   ImagePlus,
   Images,
@@ -12,28 +15,70 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { referenceLink } from "../lib/behance";
+import { WebExplorer } from "./WebExplorer";
 import { Modal, useStudio } from "./ui";
 import styles from "./VisualReferences.module.css";
 
 type Sample = {
   id: string;
-  src: string | null;
+  src?: string | null;
+  kind?: "image" | "behance" | "web";
+  url?: string | null;
   updated_at: string;
   note: string;
 };
-type Selection = { file: File; src: string } | Sample;
+type Selection =
+  | { file: File; src: string }
+  | { kind: "link"; url: string; src: null }
+  | Sample;
 type Gallery = { items: Sample[]; total: number };
-type Action = "remove" | "promote" | "edit" | "upload";
+type Action = "remove" | "promote" | "edit" | "upload" | "link";
+const pageSize = 3;
+
+function linkName(value?: string | null) {
+  const link = referenceLink(value);
+  if (!link) return "Enlace no disponible";
+  if (link.kind === "web") return new URL(link.url).hostname;
+  const slug = link.url.split("/")[5];
+  return slug
+    ? decodeURIComponent(slug).replace(/[-_]+/g, " ").slice(0, 100)
+    : "Proyecto de Behance";
+}
+
+function sampleTitle(row: Sample) {
+  if (row.note) return row.note;
+  if (row.kind === "behance") return linkName(row.url);
+  if (row.kind !== "web") return "Sin nota";
+  const link = referenceLink(row.url);
+  if (!link) return "Enlace no disponible";
+  const { pathname, search } = new URL(link.url);
+  return decodeURIComponent(pathname.slice(1) + search) || "Página web";
+}
 const formats = ["image/png", "image/jpeg", "image/webp"];
 
-export function VisualReferences() {
+type PanelProps = {
+  mode?: "guide" | "dialog" | "correction";
+  onReferenceNote?: (note: string) => void;
+};
+
+export function ReferencesButton() {
+  return <VisualReferences mode="dialog" />;
+}
+
+export function VisualReferences(props: PanelProps = {}) {
   const { brand, user } = useStudio();
   if (user.role !== "admin" && user.role !== "supervisor") return null;
   // Al cambiar de marca, desmontar la galería completa junto con sus vistas previas.
-  return <GalleryPanel key={brand.id} />;
+  return <GalleryPanel key={brand.id} {...props} />;
 }
 
-function GalleryPanel() {
+function GalleryPanel({ mode = "guide", onReferenceNote }: PanelProps) {
+  const id = useId();
+  const compact = mode === "correction";
+  const [visible, show] = useState(mode !== "dialog");
+  const [dragging, drag] = useState(false);
+  const [fileError, setFileError] = useState("");
   const { brand, notify, demo, busy } = useStudio();
   const endpoint = "/api/studio?references=" + encodeURIComponent(brand.id);
   const [page, go] = useState(0);
@@ -51,7 +96,10 @@ function GalleryPanel() {
   const urls = useRef(new Set<string>());
   const requests = useRef(false);
   const value = demo
-    ? { items: local.slice(page * 3, page * 3 + 3), total: local.length }
+    ? {
+        items: local.slice(page * pageSize, page * pageSize + pageSize),
+        total: local.length,
+      }
     : gallery;
 
   useEffect(() => {
@@ -60,7 +108,7 @@ function GalleryPanel() {
   }, []);
 
   useEffect(() => {
-    if (demo) return;
+    if (demo || !visible) return;
     const controller = new AbortController();
     async function load() {
       try {
@@ -72,7 +120,7 @@ function GalleryPanel() {
         if (controller.signal.aborted) return;
         if (!response.ok)
           return setFailure(
-            data.error || "No se pudieron cargar las imágenes.",
+            data.error || "No se pudieron cargar las referencias.",
           );
         if (page && !data.items.length) return go(0);
         setGallery(data);
@@ -83,7 +131,19 @@ function GalleryPanel() {
     }
     void load();
     return () => controller.abort();
-  }, [demo, endpoint, page, revision]);
+  }, [demo, endpoint, page, revision, visible]);
+
+  // Si se corrige una pieza desde la guía, actualizar también la galería de fondo.
+  useEffect(() => {
+    if (demo || !visible) return;
+    function onChange(e: Event) {
+      const detail = (e as CustomEvent<{ brand: string; origin: string }>)
+        .detail;
+      if (detail?.brand === brand.id && detail.origin !== id) navigate(0);
+    }
+    window.addEventListener("studio:references", onChange);
+    return () => window.removeEventListener("studio:references", onChange);
+  }, [brand.id, demo, id, visible]);
 
   function navigate(index: number) {
     setGallery(null);
@@ -101,7 +161,7 @@ function GalleryPanel() {
     write(selection && "id" in selection ? selection.note : "");
   }
 
-  function release(src: string | null) {
+  function release(src?: string | null) {
     if (src && urls.current.delete(src)) URL.revokeObjectURL(src);
   }
 
@@ -112,20 +172,29 @@ function GalleryPanel() {
   }
 
   function select(file?: File) {
-    if (!file || saving) return;
+    if (!file || saving || busy || editing) return;
+    setFileError("");
     if (
       !formats.includes(file.type) ||
       !file.size ||
       file.size > 4 * 1024 * 1024
     )
-      return notify("Elige una imagen PNG, JPG o WebP de hasta 4 MB.", true);
+      return setFileError("Elige una imagen PNG, JPG o WebP de hasta 4 MB.");
     const src = URL.createObjectURL(file);
     urls.current.add(src);
     choose({ file, src });
   }
 
+  const isLink = editing && "kind" in editing && editing.kind !== "image";
+  const link = isLink ? referenceLink(editing.url) : null;
+  const addingLink = isLink && editing.kind === "link";
+
   async function submit(action: Action) {
     if (!editing || requests.current || busy) return;
+    if (action === "link" && !link)
+      return report(
+        "Usa una página pública HTTPS sin datos de acceso. En Behance, pega el enlace del proyecto con /gallery/ y su número.",
+      );
     requests.current = true;
     save(true);
     report("");
@@ -141,6 +210,7 @@ function GalleryPanel() {
             {
               id: row?.id ?? crypto.randomUUID(),
               src: editing.src,
+              ...link,
               note: note.trim(),
               updated_at: new Date().toISOString(),
             },
@@ -148,25 +218,33 @@ function GalleryPanel() {
           ]);
         }
       } else {
-        const upload = new FormData();
+        let body: FormData | string;
         if ("file" in editing) {
-          upload.set("image", editing.file);
-          upload.set("note", note.trim());
+          body = new FormData();
+          body.set("image", editing.file);
+          body.set("note", note.trim());
+        } else if (row) {
+          body = JSON.stringify({
+            action,
+            id: row.id,
+            ...(action === "edit"
+              ? { note: note.trim(), updated_at: row.updated_at }
+              : {}),
+          });
+        } else {
+          body = JSON.stringify({
+            action: "link",
+            url: link?.url,
+            note: note.trim(),
+          });
         }
         const response = await fetch(endpoint, {
           method: "POST",
-          ...(row
-            ? {
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  action,
-                  id: row.id,
-                  ...(action === "edit"
-                    ? { note: note.trim(), updated_at: row.updated_at }
-                    : {}),
-                }),
-              }
-            : { body: upload }),
+          headers:
+            typeof body === "string"
+              ? { "Content-Type": "application/json" }
+              : undefined,
+          body,
         });
         const data = await response.json();
         if (!response.ok || !data.ok) {
@@ -174,7 +252,13 @@ function GalleryPanel() {
           return report(data.error || "No se pudo actualizar la galería.");
         }
         if (!row) release(editing.src);
+        window.dispatchEvent(
+          new CustomEvent("studio:references", {
+            detail: { brand: brand.id, origin: id },
+          }),
+        );
       }
+      if (action !== "remove" && note.trim()) onReferenceNote?.(note.trim());
       open(null);
       navigate(0);
       notify(
@@ -195,21 +279,57 @@ function GalleryPanel() {
 
   const upload = editing && "file" in editing;
   const changed = editing && "id" in editing && note.trim() !== editing.note;
-  return (
+  const saveAction: Action = removing
+    ? "remove"
+    : addingLink
+      ? "link"
+      : upload
+        ? "upload"
+        : changed
+          ? "edit"
+          : "promote";
+  const launch = mode === "dialog" && (
+    <button
+      type="button"
+      className={"btn " + styles.launch}
+      aria-haspopup="dialog"
+      onClick={() => {
+        setFileError("");
+        navigate(0);
+        show(true);
+      }}
+    >
+      <ImagePlus size={18} aria-hidden />
+      Agregar referencias
+    </button>
+  );
+  if (!visible) return <>{launch}</>;
+
+  const panel = (
     <section
-      className={"card " + styles.panel}
-      aria-labelledby="references-title"
+      className={[
+        styles.panel,
+        mode === "guide" ? "card" : "",
+        compact ? styles.compact : "",
+      ].join(" ")}
+      aria-labelledby={id}
     >
       <div className={styles.head}>
         <div className={styles.title}>
-          <span>
-            <Images size={21} aria-hidden />
-          </span>
+          {mode === "guide" && (
+            <span>
+              <Images size={21} aria-hidden />
+            </span>
+          )}
           <div>
-            <h2 id="references-title">Referencias visuales</h2>
-            <p>
-              El diseñador adapta las tres más recientes al estilo de{" "}
-              {brand.name}.
+            {mode === "guide" && <h2 id={id}>Referencias visuales</h2>}
+            {compact && <strong id={id}>Referencias de {brand.name}</strong>}
+            <p id={mode === "dialog" ? id : undefined}>
+              {compact
+                ? "Las imágenes y los enlaces inspiran a todo el equipo."
+                : "Las imágenes y los enlaces inspiran a todo el equipo de " +
+                  brand.name +
+                  "."}
             </p>
           </div>
         </div>
@@ -224,16 +344,51 @@ function GalleryPanel() {
             e.currentTarget.value = "";
           }}
         />
-        <button
-          type="button"
-          className="btn"
-          onClick={() => picker.current?.click()}
-          disabled={saving || busy}
-        >
-          <ImagePlus size={17} />
-          Agregar imagen
-        </button>
+        <div className={styles.tools}>
+          <button
+            type="button"
+            className={mode === "guide" ? "primary" : styles.add}
+            onClick={() => picker.current?.click()}
+            disabled={saving || busy}
+            data-over={dragging || undefined}
+            onDragOver={(e) => {
+              if (!e.dataTransfer.types.includes("Files")) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "copy";
+              drag(true);
+            }}
+            onDragLeave={() => drag(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              drag(false);
+              if (e.dataTransfer.files.length !== 1)
+                return setFileError("Agrega una imagen a la vez.");
+              select(e.dataTransfer.files[0]);
+            }}
+          >
+            <ImagePlus size={18} aria-hidden />
+            {dragging ? "Suelta tu imagen" : "Agregar imagen"}
+          </button>
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            className="btn"
+            disabled={saving || busy}
+            onClick={() => {
+              setFileError("");
+              choose({ kind: "link", url: "", src: null });
+            }}
+          >
+            <Link2 size={18} aria-hidden />
+            Pegar enlace
+          </button>
+        </div>
       </div>
+      {fileError && (
+        <div role="alert" className={styles.message}>
+          {fileError}
+        </div>
+      )}
       {failure ? (
         <div className={styles.message} role="alert">
           <span>{failure}</span>
@@ -260,15 +415,40 @@ function GalleryPanel() {
                   key={row.id}
                   type="button"
                   className={styles.sample}
+                  aria-label={
+                    "Editar referencia " +
+                    (page * pageSize + index + 1) +
+                    (row.kind === "behance"
+                      ? " de Behance"
+                      : row.kind === "web"
+                        ? " de " + linkName(row.url)
+                        : "") +
+                    (row.note ? " · " + row.note : "")
+                  }
+                  title={sampleTitle(row)}
                   onClick={() => choose(row)}
                 >
                   <span className={styles.thumb}>
-                    {row.src ? (
+                    {row.kind === "behance" || row.kind === "web" ? (
+                      <span className={styles.linkThumb}>
+                        {row.kind === "behance" ? (
+                          <>
+                            <Link2 size={22} aria-hidden />
+                            Behance
+                          </>
+                        ) : (
+                          <>
+                            <Globe size={22} aria-hidden />
+                            <span>{linkName(row.url)}</span>
+                          </>
+                        )}
+                      </span>
+                    ) : row.src ? (
                       // La imagen es una URL privada temporal de la marca o una vista local.
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
                         src={row.src}
-                        alt={"Referencia " + (3 * page + index + 1)}
+                        alt={"Referencia " + (pageSize * page + index + 1)}
                         referrerPolicy="no-referrer"
                       />
                     ) : (
@@ -276,18 +456,24 @@ function GalleryPanel() {
                     )}
                   </span>
                   <span className={styles.caption}>
-                    <span>{row.note || "Sin nota"}</span>
+                    <span>{sampleTitle(row)}</span>
                     <Pencil size={15} aria-hidden />
                   </span>
                 </button>
               ))}
             </div>
-            <div className={styles.pages}>
+            <div className={styles.pages} role="status">
               <span>
-                {page ? "Referencias anteriores" : "En uso"} ·{" "}
-                {value.items.length} de {value.total}
+                {page ? "Anteriores" : "Recientes"} ·{" "}
+                {page
+                  ? page * pageSize +
+                    1 +
+                    "–" +
+                    (page * pageSize + value.items.length)
+                  : value.items.length}{" "}
+                de {value.total}
               </span>
-              {value.total > 3 && (
+              {value.total > pageSize && (
                 <div>
                   <button
                     type="button"
@@ -301,7 +487,7 @@ function GalleryPanel() {
                   <button
                     type="button"
                     className="iconbtn"
-                    disabled={3 * (page + 1) >= value.total}
+                    disabled={pageSize * (page + 1) >= value.total}
                     onClick={() => navigate(page + 1)}
                     aria-label="Referencias anteriores"
                   >
@@ -313,24 +499,78 @@ function GalleryPanel() {
           </>
         )
       )}
-      <small>
-        {demo
-          ? "Vista previa local. Los cambios se borran al salir."
-          : "PNG, JPG o WebP · Hasta 4 MB · Solo para inspiración"}
-      </small>
+      <div className={styles.footer}>
+        <small className={styles.help}>
+          {demo
+            ? "Vista previa local. Los cambios se borran al salir."
+            : "PNG, JPG o WebP hasta 4 MB · Behance y páginas públicas HTTPS"}
+        </small>
+        {mode === "guide" && <WebExplorer initialAgent="designer" />}
+      </div>
       {editing && (
         <Modal
           title={
             removing
               ? "Quitar referencia"
-              : upload
-                ? "Nueva referencia"
-                : "Referencia visual"
+              : addingLink
+                ? "Agregar enlace"
+                : isLink
+                  ? link?.kind === "behance"
+                    ? "Proyecto de Behance"
+                    : "Página web"
+                  : upload
+                    ? "Nueva referencia"
+                    : "Referencia visual"
           }
           close={close}
+          locked={saving}
         >
           <div className={"stack " + styles.editor}>
-            {editing.src && (
+            {addingLink && (
+              <label>
+                Página pública o proyecto de Behance
+                <input
+                  type="url"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  required
+                  disabled={saving}
+                  maxLength={2048}
+                  placeholder="https://ejemplo.com/proyecto"
+                  value={editing.url}
+                  onChange={(e) => {
+                    report("");
+                    open({ kind: "link", url: e.target.value, src: null });
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.preventDefault();
+                  }}
+                />
+              </label>
+            )}
+            {link && !addingLink && (
+              <a
+                className={styles.project}
+                href={link.url}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {link.kind === "behance" ? (
+                  <Link2 size={19} aria-hidden />
+                ) : (
+                  <Globe size={19} aria-hidden />
+                )}
+                <span>
+                  <strong>{linkName(link.url)}</strong>
+                  <small>
+                    {link.kind === "behance" ? "Abrir en Behance" : link.url}
+                  </small>
+                </span>
+                <ExternalLink size={16} aria-hidden />
+              </a>
+            )}
+            {editing.src && !isLink && (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={editing.src}
@@ -344,7 +584,7 @@ function GalleryPanel() {
               />
             )}
             {removing ? (
-              <p>Se eliminará la imagen de las referencias de {brand.name}.</p>
+              <p>Se quitará esta referencia de {brand.name}.</p>
             ) : (
               <>
                 <label>
@@ -361,7 +601,7 @@ function GalleryPanel() {
                 <small>
                   {demo
                     ? "Ejemplo local sin envíos."
-                    : "La imagen y tu nota se comparten con Gemini para diseñar piezas originales de " +
+                    : "Tu referencia y tu nota se comparten con Gemini para crear contenido original de " +
                       brand.name +
                       "."}
                 </small>
@@ -373,7 +613,7 @@ function GalleryPanel() {
               </p>
             )}
             <div className={styles.controls}>
-              {!upload && !removing && (
+              {"id" in editing && !removing && (
                 <button
                   type="button"
                   className="iconbtn red"
@@ -399,39 +639,51 @@ function GalleryPanel() {
                 disabled={
                   saving ||
                   busy ||
-                  (!removing && (!decoded || (!upload && !changed && !page)))
+                  (saveAction === "upload" && !decoded) ||
+                  (saveAction === "link" &&
+                    !("url" in editing && editing.url?.trim())) ||
+                  (saveAction === "promote" && (isLink ? !link : !decoded))
                 }
-                onClick={() =>
-                  void submit(
-                    removing
-                      ? "remove"
-                      : upload
-                        ? "upload"
-                        : changed
-                          ? "edit"
-                          : "promote",
-                  )
-                }
+                onClick={() => void submit(saveAction)}
               >
                 {saving ? (
                   <LoaderCircle className="animate-spin" size={16} />
                 ) : removing ? (
                   <X size={16} />
                 ) : null}
-                {removing
-                  ? "Quitar imagen"
-                  : upload
-                    ? "Guardar imagen"
-                    : changed
-                      ? "Guardar nota"
-                      : page
-                        ? "Usar referencia"
-                        : "Guardar nota"}
+                {saveAction === "remove"
+                  ? "Quitar referencia"
+                  : saveAction === "link"
+                    ? "Guardar enlace"
+                    : saveAction === "upload"
+                      ? "Guardar imagen"
+                      : saveAction === "edit"
+                        ? "Guardar nota"
+                        : "Usar referencia"}
               </button>
             </div>
           </div>
         </Modal>
       )}
     </section>
+  );
+  if (mode !== "dialog") return panel;
+  return (
+    <>
+      {launch}
+      <Modal
+        title="Referencias visuales"
+        close={() => show(false)}
+        locked={saving}
+      >
+        {panel}
+        <div className={styles.done}>
+          <WebExplorer initialAgent="designer" />
+          <button type="button" className="primary" onClick={() => show(false)}>
+            Listo
+          </button>
+        </div>
+      </Modal>
+    </>
   );
 }

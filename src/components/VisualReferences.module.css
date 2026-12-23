@@ -137,9 +137,7 @@
   .caption {
     padding-inline: 12px;
   }
-  .head > button {
-    width: 100%;
-  }
+  .editor input,
   .editor textarea {
     font-size: 16px;
   }
@@ -149,5 +147,193 @@
   .controls :global(.primary),
   .controls :global(.danger) {
     padding-inline: 9px;
+  }
+}
+
+.launch:global(.btn) {
+  min-height: 44px;
+  color: var(--blue-dark);
+  background: var(--blue-soft);
+  border-color: var(--blue-border);
+  border-radius: 13px;
+}
+.launch:global(.btn):hover:not(:disabled) {
+  background: white;
+  border-color: var(--blue);
+}
+.add {
+  min-height: 54px;
+  width: 100%;
+  display: inline-flex;
+  gap: 8px;
+  justify-content: center;
+  align-items: center;
+  border-radius: 12px;
+  border: 1px dashed var(--blue);
+  background: var(--bg);
+  color: var(--blue-dark);
+  font-size: 13px;
+  font-weight: 650;
+}
+.tools > button > svg {
+  pointer-events: none;
+}
+.add:hover,
+.tools > button[data-over] {
+  background: var(--blue-soft);
+  color: var(--ink);
+  border-color: var(--blue-dark);
+}
+.done,
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.done {
+  margin-top: 18px;
+}
+.done > :last-child {
+  margin-left: auto;
+}
+.compact {
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--blue-border);
+  background: var(--bg-soft);
+  font-size: 13px;
+  gap: 8px;
+}
+.compact .title p {
+  font-size: 12px;
+  margin: 2px 0 0;
+}
+.compact .head {
+  gap: 9px;
+}
+.compact .add {
+  min-height: 42px;
+  background: white;
+}
+.compact .grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.compact .sample {
+  position: relative;
+  grid-template-columns: minmax(0, 1fr);
+  border-radius: 9px;
+}
+.compact .thumb,
+.compact .placeholder {
+  height: 64px;
+}
+.compact .thumb {
+  background: white;
+}
+.compact .caption {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  border-radius: 7px;
+  color: var(--ink);
+  background: white;
+  border: 1px solid var(--border);
+  padding: 4px;
+}
+.compact .caption > span {
+  display: none;
+}
+.compact .caption svg {
+  height: 12px;
+  width: 12px;
+}
+.help {
+  font-size: 12px;
+}
+.tools {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  flex: 1 1 328px;
+  max-width: 346px;
+}
+.panel:not(:global(.card)) .tools {
+  flex-basis: 100%;
+  max-width: none;
+}
+.tools > button {
+  min-height: 44px;
+  font-size: 13px;
+  padding: 9px;
+}
+.project,
+.linkThumb {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--blue-dark);
+  background: var(--surface-tint);
+}
+.project {
+  gap: 12px;
+  border-radius: 12px;
+  padding: 14px;
+  border: 1px solid var(--blue-border);
+}
+.project span {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.project small {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  margin-top: 4px;
+}
+.project:hover {
+  border-color: var(--blue);
+}
+.linkThumb {
+  height: 100%;
+  width: 100%;
+  min-width: 0;
+  justify-content: center;
+  flex-direction: column;
+  font-weight: 650;
+  font-size: 13px;
+  gap: 6px;
+}
+.linkThumb > span {
+  max-width: calc(100% - 12px);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.compact .linkThumb {
+  font-size: 11px;
+  gap: 4px;
+}
+.compact .sample:has(.linkThumb) .caption {
+  display: none;
+}
+@media (max-width: 680px) {
+  .tools {
+    max-width: none;
+    flex-basis: 100%;
+  }
+  .tools > button {
+    padding-inline: 5px;
+    font-size: 12px;
+    gap: 5px;
+  }
+}
+@media (max-width: 374px) {
+  .tools {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

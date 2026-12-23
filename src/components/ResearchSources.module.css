@@ -1,0 +1,47 @@
+.sources {
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+  padding: 12px 15px;
+  border-radius: 15px;
+  font-size: 13px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.sources > summary {
+  cursor: pointer;
+  font-weight: 650;
+  color: var(--blue-dark);
+}
+.sources > summary svg {
+  display: inline;
+  vertical-align: middle;
+  margin: 0 6px;
+}
+.sources small {
+  display: block;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-soft);
+  margin: 10px 0;
+}
+.sources p {
+  white-space: pre-line;
+  line-height: 1.55;
+  margin-top: 10px;
+  color: var(--ink-soft);
+}
+.sources ul {
+  list-style: none;
+  margin: 10px 0;
+  padding: 0;
+}
+.sources a {
+  display: block;
+  color: var(--blue-dark);
+  padding: 6px 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.sources a svg {
+  display: inline;
+  vertical-align: middle;
+}

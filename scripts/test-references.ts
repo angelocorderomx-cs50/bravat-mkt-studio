@@ -9,6 +9,7 @@ import { serviceDatabase } from "../src/lib/server/session";
 import {
   changeReference,
   referenceGallery,
+  referenceLinks,
   visualReferences,
 } from "../src/lib/server/references";
 
@@ -108,6 +109,7 @@ async function permissions() {
 type Row = {
   brand_id: string;
   id: string;
+  project_url?: string;
   note: string;
   fingerprint: string;
   updated_at: string;
@@ -160,6 +162,8 @@ async function test() {
         const found = rows.filter(
           (row) =>
             "eq." + row.brand_id === p.get("brand_id") &&
+            (p.get("project_url") !== "is.null" || !row.project_url) &&
+            (p.get("project_url") !== "not.is.null" || !!row.project_url) &&
             (!p.has("id") || "eq." + row.id === p.get("id")) &&
             (!p.has("updated_at") ||
               "eq." + row.updated_at === p.get("updated_at")),
@@ -177,9 +181,9 @@ async function test() {
         }
         if (p.has("id")) return Response.json(found);
         assert.equal(p.get("order"), "updated_at.desc,id.asc");
-        assert.equal(p.get("limit"), "3");
+        assert.ok(["3","12","20"].includes(p.get("limit")??""));
         const start = Number(p.get("offset") || 0);
-        return Response.json(found.slice(start, start + 3), {
+        return Response.json(found.slice(start, start + Number(p.get("limit"))), {
           headers: { "Content-Range": "0-2/" + found.length },
         });
       }
@@ -308,7 +312,7 @@ async function test() {
     const latest = await visualReferences(db, brand);
     assert.deepEqual(
       latest.map((i) => i.note),
-      ["Contraste", "Encuadre", "Tono"],
+      ["Contraste", "Encuadre", "Tono","Más aire"],
     );
     assert.equal(latest[0].accent, undefined);
     assert.equal(
@@ -330,6 +334,53 @@ async function test() {
       false,
     );
     assert.equal(images.size, 4);
+    for (const bad of [
+      "https://www.behance.net.ejemplo.com/gallery/12/foo",
+      "https://localhost/gallery/12",
+      "http://www.behance.net/gallery/3",
+      "https://www.behance.net/gallery/1/%2Fbad",
+      "https://127.0.0.1/",
+      "https://ejemplo.local/pagina",
+      "https://usuario@ejemplo.com/",
+      "https://ejemplo.com/boceto?token=privado",
+      "http://ejemplo.com/",
+      "javascript:alert(1)",
+    ]) await assert.rejects(upload(json({ action: "link", url: bad })), code(400));
+    const project="https://www.behance.net/gallery/111/Proyecto";
+    await upload(json({action:"link",url:project+"?tracking=example",note:"Me gusta la textura."}));
+    const link=(await referenceGallery(brand,"admin",null)).items[0];
+    assert.ok("url" in link);
+    assert.equal(link.url,project);
+    assert.equal(link.kind,"behance");
+    assert.equal(link.src,null);
+    await assert.rejects(upload(json({action:"link",url:project+"2"})),code(409));
+    const page = "https://ideas.ejemplo.com/proyectos/estudio/uno?tema=azul";
+    await changeReference(
+      json({ action: "link", url: page + "&utm_source=demo#foto", note: "Espacio negativo" }),
+      brand,
+      "supervisor",
+    );
+    const [web] = (await referenceGallery(brand, "admin", null)).items;
+    assert.ok("url" in web);
+    assert.equal(web.kind, "web");
+    assert.equal(web.url, page);
+    assert.equal(web.src, null);
+    assert.deepEqual(await referenceLinks(db, brand), [
+      { url: page, note: "Espacio negativo" },
+      { url: project, note: "Me gusta la textura." },
+    ]);
+    assert.deepEqual(await referenceLinks(db, other), []);
+    await assert.rejects(upload(json({ action: "link", url: page })), code(409));
+    await upload(json({ action: "link", url: page.replace("uno", "dos") }));
+    await upload(json({ action: "edit", id: web.id, note: "Sombras", updated_at: web.updated_at }));
+    await upload(json({ action: "promote", id: web.id }));
+    assert.deepEqual((await referenceLinks(db, brand))[0], { url: page, note: "Sombras" });
+    failRemoval = true; // Quitar enlaces no toca el almacenamiento de imágenes.
+    await upload(json({ action: "remove", id: web.id }));
+    await upload(json({action:"remove",id:link.id}));
+    assert.deepEqual(await referenceLinks(db, brand), [{ url: page.replace("uno", "dos"), note: "" }]);
+    assert.equal((await visualReferences(db, brand)).length, 3);
+    assert.equal(images.size,4);
     assert.equal((await visualReferences(db, other))[0].note, "Solo Corca");
     assert.deepEqual(errors, []);
     console.log(

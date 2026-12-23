@@ -1,0 +1,123 @@
+.panel,
+.result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  color: var(--ink);
+  font-size: 14px;
+}
+.context {
+  display: grid;
+  align-items: end;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+}
+.behance {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  min-height: 45px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-weight: 600;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-soft);
+  border-radius: 13px;
+}
+.behance span {
+  font-size: 15px;
+  line-height: 1;
+  font-weight: 800;
+}
+.behance[aria-pressed="true"] {
+  background: var(--blue-soft);
+  border-color: var(--blue);
+  color: var(--blue-dark);
+}
+.panel textarea {
+  line-height: 1.55;
+}
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  justify-content: space-between;
+}
+.footer small {
+  max-width: 270px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+.loading {
+  padding: 16px;
+  background: var(--blue-soft);
+  color: var(--ink);
+  border-radius: 12px;
+  font-size: 13px;
+}
+.result {
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+  line-height: 1.65;
+}
+.result p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.result ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.result li {
+  min-width: 0;
+}
+.result a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  word-break: break-word;
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 600;
+  color: var(--blue-dark);
+  padding: 6px 9px;
+  background: var(--blue-soft);
+  border-radius: 9px;
+}
+.result a:hover {
+  text-decoration: underline;
+}
+.widget {
+  max-width: 100%;
+  overflow: auto;
+  contain: content;
+}
+@media (max-width: 450px) {
+  .context {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .behance {
+    justify-self: start;
+    padding: 9px 12px;
+    min-height: 38px;
+  }
+  .panel textarea {
+    font-size: 16px;
+  }
+  .footer {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 10px;
+  }
+}
