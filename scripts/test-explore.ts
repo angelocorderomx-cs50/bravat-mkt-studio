@@ -90,7 +90,51 @@ async function test() {
         logs.push(body);
         return Response.json({ id });
       }
+      if (u.host === "api.gdeltproject.org") {
+        assert.equal(u.searchParams.get("query"), "ballet");
+        return Response.json({
+          articles: [{ url: "https://www.npr.org/arts/" }],
+        });
+      }
       assert.equal(u.host, "generativelanguage.googleapis.com");
+      if (body.generationConfig?.responseMimeType === "application/json") {
+        assert.ok(body.contents[0].parts[0].text.includes(query));
+        return Response.json({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      queries: ["ballet"],
+                      urls: ["https://www.moma.org/"],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        });
+      }
+      if (body.tools?.[0]?.url_context) {
+        assert.ok(body.contents[0].parts[0].text.includes("behance.net"));
+        assert.ok(body.contents[0].parts[0].text.includes("npr.org"));
+        return Response.json({
+          candidates: [
+            {
+              content: { parts: [{ text: answer }] },
+              urlContextMetadata: {
+                urlMetadata: [
+                  {
+                    retrievedUrl: "https://www.moma.org/",
+                    urlRetrievalStatus: "URL_RETRIEVAL_STATUS_SUCCESS",
+                  },
+                ],
+              },
+            },
+          ],
+        });
+      }
       requests++;
       wire.push(JSON.stringify(body));
       assert.equal(new Headers(init?.headers).get("x-goog-api-key"), key);
@@ -223,6 +267,14 @@ async function test() {
     providerError = 403;
     await reject(502);
     assert.equal(logs.at(-1)?.status, "failed");
+    const openView = await explore(input({ engine: "open" }), account);
+    assert.equal(openView.answer, answer);
+    assert.deepEqual(openView.sources, [
+      { url: "https://www.moma.org/", title: "moma.org" },
+    ]);
+    assert.deepEqual(openView.suggestions, []);
+    assert.ok(!JSON.stringify(logs).includes("moma.org"));
+    assert.equal(logs.at(-1)?.status, "succeeded");
     for (const term of [
       key,
       query,

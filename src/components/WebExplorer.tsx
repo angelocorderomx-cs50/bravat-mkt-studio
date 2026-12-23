@@ -114,7 +114,8 @@ function SearchDialog({
   }));
   const [agent, choose] = useState<AgentKey>(initial);
   const [query, type] = useState("");
-  const [behance, toggle] = useState(false);
+  const [behance, toggle] = useState(true);
+  const [engine, setEngine] = useState("open");
   const [view, display] = useState<View | null>(null);
   const [error, report] = useState("");
   const [busy, work] = useState(false);
@@ -149,6 +150,7 @@ function SearchDialog({
           brand_id: brand.id,
           query,
           behance,
+          engine,
         }),
         signal: controller.signal,
       });
@@ -204,6 +206,22 @@ function SearchDialog({
           </button>
         </div>
         <label>
+          Fuentes
+          <Dropdown
+            label="Fuentes de búsqueda"
+            value={engine}
+            disabled={busy}
+            options={[
+              { value: "open", label: "Web abierta con Gemini" },
+              { value: "google", label: "Google Search con Gemini" },
+            ]}
+            onChange={(v) => {
+              setEngine(v);
+              reset();
+            }}
+          />
+        </label>
+        <label>
           Consulta para {brand.name}
           <textarea
             rows={3}
@@ -220,7 +238,10 @@ function SearchDialog({
         </label>
         <div className={styles.footer}>
           <small>
-            {unavailable || "Gemini y Google Search · Evita datos privados."}
+            {unavailable ||
+              (engine === "open"
+                ? "Gemini y prensa mundial de GDELT · Evita datos privados."
+                : "Gemini y Google Search · Evita datos privados.")}
           </small>
           <button
             type="submit"
@@ -237,15 +258,31 @@ function SearchDialog({
           </div>
         )}
         {error && (
-          <p role="alert" className="red">
-            {error}
-          </p>
+          <div role="alert" className={styles.result}>
+            <p>{error}</p>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                setEngine(engine === "google" ? "open" : "google");
+                reset();
+              }}
+            >
+              {engine === "google"
+                ? "Cambiar a web abierta"
+                : "Cambiar a Google Search"}
+            </button>
+          </div>
         )}
       </form>
       {view && (
         <section
           className={styles.result}
-          aria-label="Resultado de Google Search"
+          aria-label={
+            engine === "open"
+              ? "Resultado de la web abierta"
+              : "Resultado de Google Search"
+          }
           aria-live="polite"
         >
           <p>{view.answer}</p>

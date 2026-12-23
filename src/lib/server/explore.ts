@@ -1,3 +1,4 @@
+import { webResearch } from "./webResearch";
 import { z } from "zod";
 import type { Agent, AgentKey } from "../types";
 import { ApiError, readBody } from "./http";
@@ -37,6 +38,7 @@ const fields = z.strictObject({
   ]),
   query: z.string().trim().min(2).max(750),
   behance: z.boolean(),
+  engine: z.enum(["open", "google"]).default("google"),
 });
 
 const webSource = z.object({ uri: z.string(), title: z.string().optional() });
@@ -269,61 +271,112 @@ export async function explore(
   let answer: SearchView | undefined;
   let problem = 502;
   try {
-    const { raw, result, duration_ms } = await requestGeneration(
-      (selected, timeout) => {
-        chosen = selected;
-        const route = interactionsModel(selected)
-          ? "interactions"
-          : "models/" + selected + ":generateContent";
-        return fetch(
-          "https://generativelanguage.googleapis.com/v1beta/" + route,
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "x-goog-api-key": key,
-              ...(interactionsModel(selected)
-                ? { "Api-Revision": "2026-05-20" }
-                : {}),
+    if (input.engine === "open") {
+      type Attempt = Parameters<
+        NonNullable<Parameters<typeof webResearch>[0]["interactive"]>["attempt"]
+      >[0];
+      const attempts: Attempt[] = [];
+      const web = await webResearch({
+        db,
+        agent: agent.data as Agent,
+        brand: { id: input.brand_id },
+        user: userId,
+        date: new Date().toISOString().slice(0, 10),
+        deadline: started + 260000,
+        interactive: {
+          question: input.query,
+          lens: lenses[input.agent_key],
+          behance: input.behance,
+          attempt: (r) => attempts.push(r),
+        },
+      });
+      const lastRun = attempts.pop();
+      for (const detail of attempts) {
+        const { error } = await db
+          .from("agent_runs")
+          .insert({ ...meta, ...detail });
+        if (error)
+          throw new ApiError(503, "No se pudo registrar la exploración.");
+      }
+      if (lastRun) {
+        chosen = lastRun.model_used;
+        usage = {
+          cost_usd: lastRun.cost_usd,
+          duration_ms: lastRun.duration_ms,
+          tokens_input: lastRun.tokens_input,
+          tokens_output: lastRun.tokens_output,
+        };
+      }
+      if (web.sources.length && web.findings) {
+        answer = {
+          answer: web.findings,
+          suggestions: [],
+          sources: web.sources.map((url) => ({
+            url,
+            title: new URL(url).hostname.replace(/^www[.]/, ""),
+          })),
+        };
+      } else
+        problem = Number(
+          lastRun?.error_message?.match(/^HTTP (429|503)/)?.[1] ?? 422,
+        );
+    } else {
+      const { raw, result, duration_ms } = await requestGeneration(
+        (selected, timeout) => {
+          chosen = selected;
+          const route = interactionsModel(selected)
+            ? "interactions"
+            : "models/" + selected + ":generateContent";
+          return fetch(
+            "https://generativelanguage.googleapis.com/v1beta/" + route,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "x-goog-api-key": key,
+                ...(interactionsModel(selected)
+                  ? { "Api-Revision": "2026-05-20" }
+                  : {}),
+              },
+              cache: "no-store",
+              redirect: "error",
+              signal: AbortSignal.timeout(timeout),
+              body: JSON.stringify(searchBody(selected, input)),
             },
-            cache: "no-store",
-            redirect: "error",
-            signal: AbortSignal.timeout(timeout),
-            body: JSON.stringify(searchBody(selected, input)),
-          },
-        );
-      },
-      model,
-      key,
-      async (attempt) => {
-        const code = Number(
-          attempt.error_message.match(/^HTTP (429|503):/)?.[1],
-        );
-        const saved = await db.from("agent_runs").insert({
-          ...meta,
-          status: "failed",
-          model_used: attempt.model,
-          duration_ms: attempt.duration_ms,
-          error_message: message(code),
-        });
-        if (saved.error)
-          throw new ApiError(503, "No se pudo registrar el intento.");
-      },
-      started + 260000,
-    );
-    const { tokens_input, tokens_output } = result;
-    // Estimación de tokens. La API no siempre informa el total facturable de consultas.
-    const [tin, tout] = prices(chosen);
-    usage = {
-      tokens_input,
-      tokens_output,
-      cost_usd: Number(
-        ((tokens_input * tin + tokens_output * tout) / 1e6).toFixed(8),
-      ),
-      duration_ms,
-    };
-    if (result.complete && result.content)
-      answer = responseForUser(raw, result.content, key);
+          );
+        },
+        model,
+        key,
+        async (attempt) => {
+          const code = Number(
+            attempt.error_message.match(/^HTTP (429|503):/)?.[1],
+          );
+          const saved = await db.from("agent_runs").insert({
+            ...meta,
+            status: "failed",
+            model_used: attempt.model,
+            duration_ms: attempt.duration_ms,
+            error_message: message(code),
+          });
+          if (saved.error)
+            throw new ApiError(503, "No se pudo registrar el intento.");
+        },
+        started + 260000,
+      );
+      const { tokens_input, tokens_output } = result;
+      // Estimación de tokens. La API no siempre informa el total facturable de consultas.
+      const [tin, tout] = prices(chosen);
+      usage = {
+        tokens_input,
+        tokens_output,
+        cost_usd: Number(
+          ((tokens_input * tin + tokens_output * tout) / 1e6).toFixed(8),
+        ),
+        duration_ms,
+      };
+      if (result.complete && result.content)
+        answer = responseForUser(raw, result.content, key);
+    }
   } catch (error) {
     if (error instanceof ApiError) problem = error.status;
     if (error instanceof GeminiError) {
