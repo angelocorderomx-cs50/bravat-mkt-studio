@@ -3,6 +3,7 @@ import Home from "../page";
 export const dynamicParams = false;
 export function generateStaticParams() {
   return [
+    "resultados",
     "aprobaciones",
     "pipeline",
     "calendario",

@@ -181,5 +181,13 @@ export function scope(db: StudioData, id: string) {
     events: db.events.filter((e) => ids.has(e.piece_id)),
     metrics: db.metrics.filter((m) => ids.has(m.piece_id)),
     trends: db.trends.filter((t) => t.brand_id === id),
+    criticLogs: (db.critic_logs ?? [])
+      .filter((c) => c.brand_id === id)
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)),
+    competitorIntel: (db.competitor_intel ?? []).filter(
+      (c) => c.brand_id === id,
+    ),
+    designTokens:
+      (db.design_tokens ?? []).find((t) => t.brand_id === id) ?? null,
   };
 }

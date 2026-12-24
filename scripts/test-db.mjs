@@ -51,6 +51,7 @@ async function verify() {
   await db.exec(readFileSync("supabase/migrations/007_studio_invitations.sql","utf8"));
   await db.exec(readFileSync("supabase/migrations/008_visual_references.sql","utf8"));
   await db.exec(readFileSync("supabase/migrations/009_creative_studio.sql","utf8"));
+  await db.exec(readFileSync("supabase/migrations/010_agency_engine.sql","utf8"));
   await db.exec(seed.replace("incluir_ejemplos boolean := true", "incluir_ejemplos boolean := false"));
   assert.equal(await first("select count(*)::int from content_pieces"), 0);
   assert.equal(await first("select count(*)::int from brands"), 2);
@@ -285,6 +286,44 @@ async function verify() {
   await fails(act({...correction,target_agent_key:"researcher"}),/producción/);
   assert.equal((await act(correction)).status,"changes_requested");
   console.log("✓ Turno único por marca y día, cuatro agentes, cuatro canales y revisión por Admin y Director.");
+
+  // Fase 1: Verificación de competitor_intel, brand_design_tokens y agent_critic_logs.
+  await db.query(
+    "insert into public.brand_design_tokens (brand_id, primary_colors, typography, logo_url, visual_rules, safe_zones) values ($1, $2, $3, $4, $5, $6) on conflict (brand_id) do nothing",
+    [bid, JSON.stringify({ primary: "#3089ba" }), JSON.stringify({ display_font: "Plus Jakarta Sans" }), "/assets/bravat-logo.png", "Minimo 30% whitespace", JSON.stringify({ "4:5": { top: 72, right: 68, bottom: 84, left: 68 } })]
+  );
+  await fails(
+    db.query("insert into public.brand_design_tokens (brand_id) values ($1)", [bid]),
+    /unique|duplicate/
+  );
+  await db.query(
+    "insert into public.competitor_intel (brand_id, competitor_name, url, scraped_summary, visual_references, sources) values ($1, 'Competidor Demo', 'https://example.org/datos', $2, $3, $4)",
+    [bid, JSON.stringify({ value_proposition: "CRM" }), JSON.stringify({ palette: ["#111"] }), ["https://example.org/datos"]]
+  );
+  await fails(
+    db.query("insert into public.competitor_intel (brand_id, competitor_name, url) values ($1, 'Invalido', 'sin-protocolo')", [bid]),
+    /competitor_intel_url_check/
+  );
+  await db.query(
+    "insert into public.agent_critic_logs (brand_id, agent_role, iteration, score, passed, feedback, web_sources_used) values ($1, 'copy', 1, 8.75, true, $2, $3)",
+    [bid, JSON.stringify({ score: 8.75, fix_instructions: [] }), ["https://example.org/datos"]]
+  );
+  await fails(
+    db.query("insert into public.agent_critic_logs (brand_id, agent_role, iteration, score, passed) values ($1, 'copy', 1, 11, true)", [bid]),
+    /agent_critic_logs_score_check/
+  );
+  await db.exec("set role authenticated");
+  await first("select set_config('request.jwt.claim.sub',$1,false)", [outsider]);
+  assert.equal(await first("select count(*)::int from public.competitor_intel"), 0);
+  assert.equal(await first("select count(*)::int from public.brand_design_tokens"), 0);
+  assert.equal(await first("select count(*)::int from public.agent_critic_logs"), 0);
+  await first("select set_config('request.jwt.claim.sub',$1,false)", [supervisor]);
+  assert.equal(await first("select count(*)::int from public.competitor_intel"), 1);
+  assert.equal(await first("select count(*)::int from public.brand_design_tokens"), 1);
+  assert.equal(await first("select count(*)::int from public.agent_critic_logs"), 1);
+  await fails(db.exec("delete from public.agent_critic_logs"), /permission denied/);
+  await db.exec("set role service_role");
+  console.log("✓ Fase 1: competitor_intel, brand_design_tokens y agent_critic_logs con RLS y restricciones.");
 }
 
 try {

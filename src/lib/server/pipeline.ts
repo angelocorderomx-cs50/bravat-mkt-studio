@@ -18,6 +18,14 @@ import {
   modelFor,
   type Idea,
 } from "./gemini";
+import {
+  loadBrandDesignTokens,
+  runArtDirector,
+} from "../agents/artDirector";
+import {
+  evaluateWithCritic,
+  runWithCriticLoop,
+} from "../agents/criticAgent";
 import { ApiError } from "./http";
 import { serviceDatabase } from "./session";
 
@@ -37,6 +45,8 @@ type Context = {
   creative?: ReturnType<typeof creativePlan>["options"];
   refs?: Input["references"];
   web?: Awaited<ReturnType<typeof webResearch>>;
+  groundingSources?: Set<string>;
+  lastRunId?: string;
   recent?: string[];
   variation?: string;
 };
@@ -212,6 +222,7 @@ async function execute(
       output,
       revision,
       visual,
+      groundingSources,
       duration_ms,
       tokens_input,
       tokens_output,
@@ -299,6 +310,9 @@ async function execute(
           revision,
           evaluacion: grade,
           ...(art ? { visual: art } : {}),
+          ...(groundingSources?.length
+            ? { web_sources_used: groundingSources.map((s) => s.url) }
+            : {}),
         },
         status: "succeeded",
         output_stage: input.note ? "pending_approval" : stage[key],
@@ -307,6 +321,11 @@ async function execute(
       .eq("id", run.id)
       .eq("status", "running");
     check(writeError, "No se pudo registrar el resultado de Gemini.");
+    ctx.lastRunId = String(run.id);
+    if (groundingSources?.length) {
+      ctx.groundingSources ??= new Set<string>();
+      for (const s of groundingSources) ctx.groundingSources.add(s.url);
+    }
     if (art && key === "director")
       output.brief = { ...(output.brief as Record<string, string>), ...art };
     if (art && key === "designer") output.visual = art;
@@ -390,11 +409,98 @@ function direction(output: Record<string, unknown>) {
   >;
 }
 async function expand(ctx: Context, base: Partial<Piece>) {
+  const agencyEngineEnabled =
+    process.env.STUDIO_ONLINE_RESEARCH !== "false" &&
+    process.env.STUDIO_AGENCY_ENGINE !== "false";
   const { script } = await execute(ctx, "creator", { piece: base });
-  const copy = await execute(ctx, "copy", {
-    piece: { ...base, script: String(script) },
-  });
-  const draft = { ...base, script: String(script), ...copy } as Piece;
+  const collectedWebSources = [
+    ...new Set([
+      ...(ctx.web?.sources ?? []),
+      ...(ctx.groundingSources ?? []),
+    ]),
+  ];
+
+  let copy: Record<string, unknown>;
+  let briefWithArt = base.brief;
+
+  if (agencyEngineEnabled) {
+    const tokens = await loadBrandDesignTokens(ctx.db, ctx.brand);
+    const copyLoop = await runWithCriticLoop({
+      db: ctx.db,
+      brandId: ctx.brand.id,
+      agentRole: "copy",
+      webSourcesUsed: collectedWebSources,
+      produce: async (_iteration, fixInstructions) => {
+        const result = await execute(ctx, "copy", {
+          piece: { ...base, script: String(script) },
+          criticFeedback: fixInstructions.length ? fixInstructions : undefined,
+        });
+        return {
+          deliverable: result,
+          runId: ctx.lastRunId ?? null,
+          webSources: [...(ctx.groundingSources ?? [])],
+        };
+      },
+      evaluate: async (candidate, _iteration, sources) =>
+        evaluateWithCritic({
+          brand: ctx.brand,
+          role: "copy",
+          deliverable: { ...base, script: String(script), ...candidate } as Partial<Piece>,
+          tokens,
+          webSourcesUsed: sources,
+          requireWebData: collectedWebSources.length > 0,
+          deadline: ctx.deadline,
+        }),
+    });
+    copy = copyLoop.deliverable;
+
+    const artLoop = await runWithCriticLoop({
+      db: ctx.db,
+      brandId: ctx.brand.id,
+      agentRole: "art_director",
+      webSourcesUsed: collectedWebSources,
+      produce: async (_iteration, fixInstructions) => {
+        const spec = await runArtDirector({
+          brand: ctx.brand,
+          tokens,
+          piece: { ...base, script: String(script), ...copy } as Partial<Piece>,
+          criticFeedback: fixInstructions.length ? fixInstructions : undefined,
+          deadline: ctx.deadline,
+        });
+        return {
+          deliverable: spec,
+          runId: ctx.lastRunId ?? null,
+          webSources: spec.web_sources_used ?? [],
+        };
+      },
+      evaluate: async (spec, _iteration, sources) =>
+        evaluateWithCritic({
+          brand: ctx.brand,
+          role: "art_director",
+          deliverable: spec,
+          tokens,
+          webSourcesUsed: sources,
+          requireWebData: false,
+          deadline: ctx.deadline,
+        }),
+    });
+    briefWithArt = {
+      ...(base.brief ?? {}),
+      "Plano agencia": JSON.stringify(artLoop.deliverable),
+      "Calificación crítico": `${copyLoop.evaluation.score}/10 (copy) · ${artLoop.evaluation.score}/10 (arte)`,
+    };
+  } else {
+    copy = await execute(ctx, "copy", {
+      piece: { ...base, script: String(script) },
+    });
+  }
+
+  const draft = {
+    ...base,
+    brief: briefWithArt,
+    script: String(script),
+    ...copy,
+  } as Piece;
   const grades = productionGrades(ctx.brand, draft);
   const blockers = {
     designer: grades.designer.pending.includes("estructura de carrusel")
@@ -437,7 +543,11 @@ async function expand(ctx: Context, base: Partial<Piece>) {
   }
   const blocked = blockers.designer ?? blockers.smm;
   if (blocked) throw new ApiError(409, blocked);
-  return { script: String(script), ...copy };
+  return {
+    ...(briefWithArt ? { brief: briefWithArt } : {}),
+    script: String(script),
+    ...copy,
+  };
 }
 
 async function draft(ctx: Context) {
@@ -492,20 +602,22 @@ async function draft(ctx: Context) {
   }
 }
 
-export async function runDaily(user: string | null) {
+export async function runDaily(user: string | null, brandSlug = "bravat") {
   const deadline = Date.now() + budgetMs;
   needModel();
   const db = serviceDatabase();
   const date = day();
   const [agents, { data, error }] = await Promise.all([
     team(db),
-    db.from("brands").select("*").eq("active", true).eq("slug", "bravat"),
+    db.from("brands").select("*").eq("active", true).eq("slug", brandSlug),
   ]);
   check(error, "No se pudieron consultar las marcas.");
-  // El ciclo diario está activo exclusivamente para Bravat.
-  const brand = ((data ?? []) as Brand[]).find((b) => b.slug === "bravat");
+  const brand = ((data ?? []) as Brand[]).find((b) => b.slug === brandSlug);
   if (!brand)
-    throw new ApiError(409, "Bravat no está disponible para generar piezas.");
+    throw new ApiError(
+      409,
+      `${brandSlug} no está disponible para generar piezas.`,
+    );
   for (const key of dailyStages) getAgent(agents, key);
   let piece;
   try {

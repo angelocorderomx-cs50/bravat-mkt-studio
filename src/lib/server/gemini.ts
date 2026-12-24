@@ -7,7 +7,17 @@ import {
   type Composition,
 } from "../artDirection";
 import { brandIssues, prohibitedTerms } from "../brandRules";
-import type { Agent, Brand, Channel, Piece } from "../types";
+import type {
+  Agent,
+  Brand,
+  Channel,
+  Piece,
+  WebGroundingSource,
+} from "../types";
+import {
+  extractGroundingMetadata,
+  geminiGroundingTools,
+} from "../agents/tools/webTools";
 import { ApiError } from "./http";
 
 const defaultModel = "gemini-3.5-flash-lite";
@@ -64,6 +74,8 @@ type Input = {
     instructions: string;
     rules: MemoryContext["reglas"];
   };
+  criticFeedback?: string[];
+  enableGrounding?: boolean;
 };
 
 type Usage = {
@@ -301,6 +313,9 @@ function prompt(agent: Agent, brand: Brand, input: Input, task: string) {
       etiquetas: piece.hashtags,
     },
     correccion_del_director_creativo: input.note?.trim() || undefined,
+    correcciones_del_critico: input.criticFeedback?.length
+      ? input.criticFeedback
+      : undefined,
   };
   return {
     systemInstruction: {
@@ -322,6 +337,9 @@ function prompt(agent: Agent, brand: Brand, input: Input, task: string) {
               "creative.direction es un disparador opcional. Puedes superarlo, descartarlo o proponer otro recurso con más impacto. En creative.avoid se indican fórmulas y temas recientes que conviene superar. Respeta las composiciones disponibles en creative.compositions al entregar el plan visual. El encargo humano y el brief vigente orientan cualquier corrección.",
             "En toda imagen y en cada lámina reserva una zona despejada para el logo oficial de esta marca. Studio lo integra. No lo escribas, redibujes o sustituyas por otro. En video especifica el logo de la marca en zona segura a lo largo de todas las escenas.",
             "Si recibes una corrección, modifica exclusivamente la aportación del agente solicitado. Devuelve el resultado completo sin prefacios ni Markdown.",
+            input.criticFeedback?.length
+              ? "El Agente Crítico rechazó el borrador anterior. Aplica cada punto de correcciones_del_critico de forma verificable sin perder la voz de marca."
+              : "",
             "Las tendencias internas son propuestas guardadas por la marca. Selecciona las pertinentes por fecha, audiencia y utilidad. Puedes combinar dos temas en una observación original o explorar otra necesidad de esta audiencia. Nunca las presentes como mediciones públicas.",
             "Autoevalúa tu primer borrador, corrígelo antes de entregar y devuelve únicamente el resultado final. En revision.criterio nombra una prueba concreta y en revision.mejora resume el cambio observable en una oración breve. Máximo 140 caracteres por campo de revision. No incluyas razonamientos internos, calificaciones inventadas, datos personales ni citas de la referencia.",
             rubric[agent.key],
@@ -643,6 +661,7 @@ export async function generateStage(
     fallbackStatus?: number;
     revision: z.infer<typeof review>;
     visual?: ArtPlan;
+    groundingSources?: WebGroundingSource[];
   }
 > {
   if (!agent.is_active || !brand.active)
@@ -670,13 +689,16 @@ export async function generateStage(
     jsonSchema.properties.visual.properties.composicion.enum = options;
     jsonSchema.required.push("visual");
   }
+  const enableGrounding =
+    input.enableGrounding ?? process.env.GEMINI_GROUNDING === "true";
   const send = providerRequest(
     instructions,
     jsonSchema,
     apiKey,
     input.references,
+    enableGrounding,
   );
-  const { result, duration_ms, fallbackStatus } = await requestGeneration(
+  const { result, raw, duration_ms, fallbackStatus } = await requestGeneration(
     send,
     model,
     apiKey,
@@ -814,11 +836,15 @@ export async function generateStage(
         usage,
       );
   }
+  const grounding = extractGroundingMetadata(raw);
   return {
     ...usage,
     output,
     revision,
     visual,
+    ...(grounding.sources.length
+      ? { groundingSources: grounding.sources }
+      : {}),
     ...(fallbackStatus ? { fallbackStatus } : {}),
   };
 }
@@ -828,12 +854,16 @@ function providerRequest(
   jsonSchema: unknown,
   apiKey: string,
   images: VisualReference[] = [],
+  enableGrounding = false,
 ) {
   return (selected: string, timeout: number) => {
     const interactions = interactionsModel(selected);
     const path = interactions
       ? "interactions"
       : `models/${selected}:generateContent`;
+    const groundingTools = enableGrounding
+      ? { tools: geminiGroundingTools(interactions) }
+      : {};
     const body = interactions
       ? {
           model: selected,
@@ -849,6 +879,7 @@ function providerRequest(
               ]
             : instructions.contents[0].parts[0].text,
           system_instruction: instructions.systemInstruction.parts[0].text,
+          ...groundingTools,
           response_format: {
             type: "text",
             mime_type: "application/json",
@@ -869,6 +900,7 @@ function providerRequest(
               ],
             },
           ],
+          ...groundingTools,
           generationConfig: {
             responseMimeType: "application/json",
             responseJsonSchema: jsonSchema,

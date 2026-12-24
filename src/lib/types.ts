@@ -163,6 +163,9 @@ export type StudioData = {
   learnings?: Learning[];
   learned_events?: string[];
   pending_learning_events?: string[];
+  critic_logs?: AgentCriticLog[];
+  competitor_intel?: CompetitorIntel[];
+  design_tokens?: BrandDesignTokens[];
   brands: Brand[];
   agents: Agent[];
   pieces: Piece[];
@@ -245,3 +248,116 @@ export type Action =
       agent_key: AgentKey;
       scheduled_for?: string;
     };
+
+export type WebGroundingSource = {
+  url: string;
+  title: string;
+  provider: "google_search" | "firecrawl" | "tavily" | "fetch_fallback";
+};
+
+export type CompetitorIntel = {
+  id: string;
+  brand_id: string;
+  competitor_name: string;
+  url: string;
+  scraped_summary: {
+    value_proposition?: string;
+    pricing?: string;
+    angles?: string[];
+    weaknesses?: string[];
+  };
+  visual_references: {
+    palette?: string[];
+    typography_style?: string;
+    composition?: string;
+  };
+  sources: string[];
+  created_at: string;
+  updated_at: string;
+};
+
+export type BrandDesignTokens = {
+  id: string;
+  brand_id: string;
+  primary_colors: Record<string, string>;
+  typography: {
+    display_font?: string;
+    body_font?: string;
+    weights?: number[];
+    hierarchy?: Record<string, string>;
+  };
+  logo_url: string | null;
+  visual_rules: string;
+  safe_zones: Record<
+    string,
+    { top: number; right: number; bottom: number; left: number }
+  >;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CriticRole =
+  | AgentKey
+  | "art_director"
+  | "layout_coder"
+  | "critic";
+
+export type CriticEvaluation = {
+  score: number;
+  passed: boolean;
+  uses_real_web_data: boolean;
+  design_audit: {
+    contrast: string;
+    visual_hierarchy: string;
+    text_density: string;
+    ai_cliches_detected: string[];
+  };
+  brand_alignment: {
+    follows_editorial_memory: boolean;
+    follows_design_tokens: boolean;
+    notes: string;
+  };
+  fix_instructions: string[];
+};
+
+export type AgentCriticLog = {
+  id: string;
+  run_id: string | null;
+  brand_id: string;
+  agent_role: CriticRole;
+  iteration: number;
+  score: number;
+  passed: boolean;
+  feedback: CriticEvaluation;
+  web_sources_used: string[];
+  created_at: string;
+};
+
+export type ArtLayoutType =
+  | "editorial_split"
+  | "bold_typography_card"
+  | "ui_mockup_overlay"
+  | "minimalist_photo_hero";
+
+export type ArtDirectorSpec = {
+  layout_type: ArtLayoutType;
+  format: "1:1" | "4:5" | "9:16" | "1200x627";
+  visual_hierarchy: {
+    second_1: string;
+    second_2: string;
+    second_3: string;
+  };
+  composition_grid: {
+    margins_px: number;
+    whitespace_percent: number;
+    alignment: "left" | "center" | "right" | "asymmetric";
+  };
+  background_asset_prompt: string;
+  copy_slots: {
+    eyebrow: string;
+    headline: string;
+    subheadline: string;
+    cta: string;
+  };
+  web_sources_used?: string[];
+};

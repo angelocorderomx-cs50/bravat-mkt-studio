@@ -1,7 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
   Agent,
+  AgentCriticLog,
   Brand,
+  BrandDesignTokens,
+  CompetitorIntel,
   Metric,
   Learning,
   Piece,
@@ -36,6 +39,24 @@ async function readRows<T>(
     if (count !== null) total = count;
   } while (rows.length < total);
   return rows;
+}
+
+async function readOptionalRows<T>(
+  db: SupabaseClient,
+  table: string,
+  fields = "*",
+): Promise<T[]> {
+  try {
+    const { data, error } = await db
+      .from(table)
+      .select(fields)
+      .order("created_at", { ascending: false })
+      .limit(200);
+    if (error || !data) return [];
+    return data as unknown as T[];
+  } catch {
+    return [];
+  }
 }
 
 // El logo de una pieza aprobada puede ser una versión anterior al de su marca.
@@ -78,6 +99,9 @@ export async function studioData(db: SupabaseClient): Promise<StudioData> {
     metrics,
     learnings,
     jobs,
+    criticLogs,
+    competitorIntel,
+    designTokens,
   ] = await Promise.all([
     readRows<Brand>(db, "brands"),
     readRows<Agent>(db, "agents"),
@@ -96,6 +120,9 @@ export async function studioData(db: SupabaseClient): Promise<StudioData> {
     readRows<Metric>(db, "channel_metrics"),
     readRows<Learning>(db, "agent_learnings"),
     readRows<{ id: string; status: string }>(db, "learning_jobs", "id,status"),
+    readOptionalRows<AgentCriticLog>(db, "agent_critic_logs"),
+    readOptionalRows<CompetitorIntel>(db, "competitor_intel"),
+    readOptionalRows<BrandDesignTokens>(db, "brand_design_tokens"),
   ]);
   await Promise.all([signArtwork(db, pieces), signLogos(db, brands, pieces)]);
   brands.sort((a, b) => a.name.localeCompare(b.name, "es-MX"));
@@ -113,6 +140,9 @@ export async function studioData(db: SupabaseClient): Promise<StudioData> {
     events,
     metrics,
     learnings,
+    critic_logs: criticLogs,
+    competitor_intel: competitorIntel,
+    design_tokens: designTokens,
     pending_learning_events: jobs
       .filter((j) => ["pending", "processing"].includes(j.status))
       .map((j) => j.id),

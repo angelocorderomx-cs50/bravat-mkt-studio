@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   LayoutDashboard,
+  BarChart3,
   Inbox,
   Columns3,
   CalendarDays,
@@ -54,6 +55,7 @@ import { Dropdown } from "./Dropdown";
 import { Notifications } from "./Notifications";
 import { demoMemory, reviewPreview, type ReviewChoice } from "../lib/learning";
 import { Dashboard } from "./Dashboard";
+import { ResultsBoard } from "./ResultsBoard";
 import { InboxPage } from "./Review";
 import { Pipeline, Calendar, Ideas } from "./Planning";
 import { Agents, BrandPage, Settings } from "./Manage";
@@ -70,6 +72,7 @@ import { simulate } from "../lib/demo";
 import { makeSeed } from "../data/seed";
 const menu = [
   { id: "", name: "Resumen", icon: LayoutDashboard, View: Dashboard },
+  { id: "resultados", name: "Resultados", icon: BarChart3, View: ResultsBoard },
   { id: "aprobaciones", name: "Aprobaciones", icon: Inbox, View: InboxPage },
   { id: "pipeline", name: "Pipeline", icon: Columns3, View: Pipeline },
   { id: "calendario", name: "Calendario", icon: CalendarDays, View: Calendar },
@@ -89,10 +92,73 @@ const route = () =>
 const demo = isDemo();
 type Payload = { data: StudioData; user: User; connections: Connections };
 function DemoPayload(data: StudioData): Payload {
+  const now = new Date().toISOString();
+  const demoCritic = data.brands.flatMap((b) => [
+    {
+      id: `demo-critic-${b.slug}-1`,
+      run_id: null,
+      brand_id: b.id,
+      agent_role: "copy" as const,
+      iteration: 1,
+      score: 7.4,
+      passed: false,
+      feedback: {
+        score: 7.4,
+        passed: false,
+        uses_real_web_data: true,
+        design_audit: {
+          contrast: "Correcto",
+          visual_hierarchy: "Gancho inicial largo",
+          text_density: "Reducir 20% en primer bloque",
+          ai_cliches_detected: ["revoluciona tu negocio"],
+        },
+        brand_alignment: {
+          follows_editorial_memory: true,
+          follows_design_tokens: true,
+          notes: "Reemplazar cliché por beneficio medible en WhatsApp.",
+        },
+        fix_instructions: [
+          "Eliminar frase genérica y abrir con dolor concreto del asesor inmobiliario.",
+          "Incluir fuente real de mercado en el segundo bloque.",
+        ],
+      },
+      web_sources_used: ["https://example.org/datos"],
+      created_at: now,
+    },
+    {
+      id: `demo-critic-${b.slug}-2`,
+      run_id: null,
+      brand_id: b.id,
+      agent_role: "art_director" as const,
+      iteration: 2,
+      score: 9.1,
+      passed: true,
+      feedback: {
+        score: 9.1,
+        passed: true,
+        uses_real_web_data: true,
+        design_audit: {
+          contrast: "AA/AAA verificado",
+          visual_hierarchy: "Titular > Subtítulo > CTA claro",
+          text_density: "Óptima (36% whitespace)",
+          ai_cliches_detected: [],
+        },
+        brand_alignment: {
+          follows_editorial_memory: true,
+          follows_design_tokens: true,
+          notes: "Cumple paleta oficial y zona segura sin texto en foto base.",
+        },
+        fix_instructions: [],
+      },
+      web_sources_used: ["https://example.org/datos"],
+      created_at: now,
+    },
+  ]);
   return {
     data: {
       ...data,
       learnings: data.learnings ?? data.brands.flatMap(demoMemory),
+      critic_logs: data.critic_logs ?? demoCritic,
     },
     user: { role: "supervisor", email: "Director" },
     connections: {
@@ -679,7 +745,7 @@ export default function Studio() {
             <nav key={i} aria-label={title}>
               {i === 1 && <h4>{title}</h4>}
               {menu
-                .slice(i ? 5 : 0, i ? 8 : 5)
+                .slice(i ? 6 : 0, i ? 9 : 6)
                 .map(({ name, icon: Icon, id }) => (
                   <button
                     key={id}
